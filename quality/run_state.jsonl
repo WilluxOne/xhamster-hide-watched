@@ -1,0 +1,14 @@
+{"event":"_index","ts":"2026-11-27T16:56:00Z","schema_version":"1.5.6","event_types":["_index","run_start","documentation_state","phase_start","pattern_walked","finding_logged","artifact_written","phase_end","error","run_end"],"benchmark":"xhamster-hide-watched","lever_state":"baseline","started_at":"2026-11-27T16:56:00Z"}
+{"event":"run_start","ts":"2026-11-27T16:56:00Z","runner":"antigravity","playbook_version":"1.5.6","target_path":"."}
+{"event":"documentation_state","ts":"2026-11-27T16:56:01Z","state":"code_only","reason":"reference_docs/ missing"}
+{"event":"phase_start","ts":"2026-11-27T16:56:01Z","phase":1}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:05Z","phase":1,"pattern":1,"findings_count":2}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:06Z","phase":1,"pattern":2,"findings_count":0}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:07Z","phase":1,"pattern":3,"findings_count":2}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:08Z","phase":1,"pattern":4,"findings_count":2}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:09Z","phase":1,"pattern":5,"findings_count":2}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:10Z","phase":1,"pattern":6,"findings_count":0}
+{"event":"pattern_walked","ts":"2026-11-27T16:56:11Z","phase":1,"pattern":7,"findings_count":0}
+{"event":"artifact_written","ts":"2026-11-27T16:56:12Z","relative_path":"quality/exploration_role_map.json"}
+{"event":"artifact_written","ts":"2026-11-27T16:56:13Z","relative_path":"quality/EXPLORATION.md"}
+{"event":"phase_end","ts":"2026-11-27T16:56:15Z","phase":1,"key_counts":{"findings_total":10,"patterns_walked":7},"artifacts_produced":["quality/EXPLORATION.md","quality/exploration_role_map.json","quality/PROGRESS.md"]}

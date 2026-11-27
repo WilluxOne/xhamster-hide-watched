@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0",
+  "timestamp_start": "2026-11-27T16:56:00Z",
+  "provenance": "git-ls-files",
+  "files": [
+    {
+      "path": "xhamster-hide-watched.user.js",
+      "role": "code",
+      "size_bytes": 47318,
+      "rationale": "Primary Tampermonkey userscript implementing DOM scanning, Watched/Online/Paid filtering, CSS injection, floating UI widget, context menu, and storage persistence."
+    },
+    {
+      "path": "tests/hider_core.test.js",
+      "role": "test",
+      "size_bytes": 12576,
+      "rationale": "Core unit and JSDOM integration test suite verifying watched detection, body mode classes, MutationObserver, UI widget, and right-click context menu."
+    },
+    {
+      "path": "tests/online_paid.test.js",
+      "role": "test",
+      "size_bytes": 8750,
+      "rationale": "Extended test suite covering Online cam and Paid/Faphouse badge detection, SVG text filtering, false-positive protection, and per-filter toggles."
+    },
+    {
+      "path": "tests/fixtures/xhamster_sample.html",
+      "role": "fixture",
+      "size_bytes": 3580,
+      "rationale": "HTML DOM fixture containing 6 sample video cards (4 watched, 2 unwatched) used by core tests."
+    },
+    {
+      "path": "tests/fixtures/xhamster_badges_sample.html",
+      "role": "fixture",
+      "size_bytes": 4834,
+      "rationale": "HTML DOM fixture containing Online cam cards, Paid/Faphouse cards, combined Watched+Paid card, and title keyword false-positive guards."
+    },
+    {
+      "path": "package.json",
+      "role": "config",
+      "size_bytes": 402,
+      "rationale": "Node.js project manifest defining test script (`node --test tests/*.test.js`) and jsdom devDependency."
+    },
+    {
+      "path": ".gitignore",
+      "role": "config",
+      "size_bytes": 261,
+      "rationale": "Git ignore rules excluding 1. Kompilacja/, BackUp/, node_modules/, and temporary files."
+    },
+    {
+      "path": "README.md",
+      "role": "docs",
+      "size_bytes": 4707,
+      "rationale": "User-facing installation, feature overview, and GitHub update documentation."
+    },
+    {
+      "path": "PROJECT_CONTEXT.md",
+      "role": "docs",
+      "size_bytes": 8084,
+      "rationale": "Project architecture, build/test instructions, and version history handoff document."
+    }
+  ]
+}

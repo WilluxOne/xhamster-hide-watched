@@ -3,7 +3,7 @@
 **Data utworzenia:** 2026-11-17  
 **Autor:** WilluxOne  
 **Środowisko:** Windows 11 x64, Node.js v24.20.0, Tampermonkey (Brave/Chromium/Firefox)  
-**Stan projektu:** Zakończony pomyślnie (Etap v1.2.0 – otwarcie w nowej karcie pod prawym klikiem z GM_openInTab)
+**Stan projektu:** Zakończony pomyślnie (Etap v1.3.0 – dodano filtrowanie kart ze znacznikami Online i Paid oraz niezależne przełączniki filtrów)
 
 ---
 
@@ -17,19 +17,18 @@ Skrypt identyfikuje pozycje oznaczone jako już obejrzane (**Watched**) oraz ofe
 
 1. **Storage Manager:**
    - Dwuwarstwowy mechanizm trwałości konfiguracji: `GM_getValue` / `GM_setValue` z automatycznym fallbackiem na `localStorage`.
-   - Zapamiętywane stany: `enabled` (boolean), `mode` ('hide' | 'dim'), `minimized` (boolean).
+   - Zapamiętywane stany: `enabled` (boolean), `mode` ('hide' | 'dim'), `minimized` (boolean), `hide_watched` (boolean), `hide_online` (boolean), `hide_paid` (boolean), `manual_watched` (string[]).
 
 2. **Detekcja i Selektory DOM:**
-   - Identyfikacja kontenerów wideo: `.thumb-list__item`, `.video-thumb`, `[data-video-id]`, `[data-role="video-thumb"]`, `article[data-role="video-thumb"]`, `.thumb-item`.
-   - Wykrywanie wskaźników Watched:
-     - Atrybut data: `[data-role="video-watched"]`
-     - Klasy BEM: `.thumb-image-container__watched`, `[class*="thumb-image-container__watched"]`, `[class*="video-watched"]`
-     - Analiza tekstu węzłów podrzędnych: `"Watched"`, `"Obejrzane"`.
-   - Tagowanie przetworzonych elementów unikalnym atrybutem `data-xh-watched="true"` oraz klasą `xh-watched-item`.
+   - Identyfikacja kontenerów wideo i kamerek: `.thumb-list__item`, `.video-thumb`, `.cam-thumb`, `.live-cam-thumb`, `.model-thumb`, `[data-video-id]`, `[data-model-id]`, `[data-cam-id]`, `[data-role="video-thumb"]`, `[data-role="cam-thumb"]`, `[data-role="model-thumb"]`, `article[data-role="video-thumb"]`, `.thumb-item`.
+   - Wykrywanie wskaźników Watched (`data-xh-watched="true"`), Online (`data-xh-online="true"`) i Paid (`data-xh-paid="true"`):
+     - Atrybuty `data-role` (`video-watched`, `cam-online`, `online-badge`, `video-paid`, `paid`, `faphouse`), `data-is-online="true"`, `data-is-paid="true"`.
+     - Klasy BEM i badge (`thumb-image-container__watched`, `thumb-image-container__online`, `thumb-image-container__paid`, `online-badge`, `paid-badge`, `faphouse`), linki `faphouse.com`.
+     - Analiza tekstu badge'ów w kontenerze miniatury (`hasBadgeWithText` + `getBadgeText` ignorujące węzły `<svg>` i wykluczające kontenery tytułów `.video-thumb__info` / `.video-thumb__title` przed false-positive).
 
 3. **Silnik Ukrywania CSS (Flicker-Free):**
    - Wstrzyknięcie dedykowanego arkusza stylów wykorzystującego selektory `:has()`, co eliminuje opóźnienia i migotanie kafelków przed wykonaniem pętli JavaScript.
-   - Dynamiczne klasy na `<body>`: `xh-hide-watched-active`, `xh-mode-hide`, `xh-mode-dim`.
+   - Dynamiczne klasy na `<body>`: `xh-hide-watched-active`, `xh-filter-watched`, `xh-filter-online`, `xh-filter-paid`, `xh-mode-hide`, `xh-mode-dim`.
 
 4. **Dynamiczny Obserwator (MutationObserver & SPA Routing):**
    - `MutationObserver` monitorujący zmiany struktury DOM z mechanizmem debouncingu (`100ms`).
@@ -79,6 +78,11 @@ Na Pulpicie utworzono skrót:
 
 ## 5. Historia Wersji i Zrealizowane Zadania
 
+- **v1.3.0 (2026-11-27):**
+  - Dodano automatyczne wykrywanie i ukrywanie kart ze znacznikiem **Online** (kamerki na żywo, `data-xh-online="true"`) oraz **Paid** (płatne / Faphouse, `data-xh-paid="true"`).
+  - Dodano niezależne przełączniki filtrów (`hideWatched`, `hideOnline`, `hidePaid`) w panelu ustawień oraz w menu Tampermonkey (`GM_registerMenuCommand`) wraz z oddzielnymi statystykami na żywo i licznikiem `hiddenCount`.
+  - Wprowadzono `getBadgeText()` (odfiltrowujące węzły `<svg>`) oraz ochronę przed false-positive dla słów kluczowych `"Online"`/`"Paid"` występujących w tytułach i URL-ach filmów.
+  - Rozszerzono testy jednostkowe (`tests/online_paid.test.js` + `tests/fixtures/xhamster_badges_sample.html`) do 19 przypadków testowych (100% pass).
 - **v1.2.0 (2026-11-17):**
   - Dodanie i wyeksponowanie opcji „Otwórz w nowej karcie” na pierwszym miejscu menu kontekstowego PPM.
   - Implementacja odpornego mechanizmu ekstrakcji URL (`getVideoUrl`) obsługującego karty będące tagami `<a>`, linki zagnieżdżone, relatywne ścieżki i fallbacki `data-video-id`.

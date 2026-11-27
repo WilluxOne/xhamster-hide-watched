@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>xHamster Online & Paid Badges Test Page</title>
+</head>
+<body class="page-search">
+  <div class="main-wrap" data-role="main-wrap">
+    <div class="thumb-list">
+      <!-- 1. Live Cam card with purple Online pill + SVG icon (as on screenshot 1) -->
+      <div class="thumb-list__item cam-thumb" data-model-id="m-201" data-role="cam-thumb">
+        <div class="thumb-image-container">
+          <img src="cam1.jpg" alt="Hot_Ferrari" />
+          <div class="thumb-image-container__online" data-role="cam-online">
+            <svg width="12" height="12"><title>Cam</title></svg>
+            <span>Online</span>
+          </div>
+        </div>
+        <div class="cam-thumb__info">
+          <a href="https://xhamsterlive.com/Hot_Ferrari" class="cam-thumb__title">Hot_Ferrari</a>
+        </div>
+      </div>
+
+      <!-- 2. Live Cam card with text-only Online badge class -->
+      <div class="thumb-list__item video-thumb" data-cam-id="c-202">
+        <div class="thumb-image-container">
+          <img src="cam2.jpg" alt="CamModel2" />
+          <span class="online-badge">Online</span>
+        </div>
+        <div class="video-thumb__info">
+          <a href="/cams/cammodel2" class="video-thumb__title">CamModel2</a>
+        </div>
+      </div>
+
+      <!-- 3. Paid video with yellow Paid badge + duration (as on screenshot 2) -->
+      <div class="thumb-list__item video-thumb video-thumb--type-faphouse" data-video-id="p-301" data-role="video-thumb">
+        <div class="thumb-image-container">
+          <img src="paid1.jpg" alt="Paid Video 1" />
+          <div class="thumb-image-container__paid" data-role="video-paid">Paid</div>
+          <div class="thumb-image-container__duration">HD 26:35</div>
+        </div>
+        <div class="video-thumb__info">
+          <a href="https://faphouse.com/videos/stepsister-scene-301" class="video-thumb__title">Its Not Wrong if You Dont Cum Inside Your Stepsister</a>
+        </div>
+      </div>
+
+      <!-- 4. Paid video detected by badge text "Paid" without dedicated class -->
+      <div class="thumb-list__item video-thumb" data-video-id="p-302">
+        <div class="thumb-image-container">
+          <img src="paid2.jpg" alt="Paid Video 2" />
+          <span class="video-thumb__badge">Paid</span>
+          <div class="thumb-image-container__duration">12:00</div>
+        </div>
+        <div class="video-thumb__info">
+          <a href="/videos/premium-scene-302" class="video-thumb__title">Premium Scene</a>
+        </div>
+      </div>
+
+      <!-- 5. Polish Paid badge ("Płatne") -->
+      <div class="thumb-list__item video-thumb" data-video-id="p-303">
+        <div class="thumb-image-container">
+          <img src="paid3.jpg" alt="Paid Video 3" />
+          <span class="custom-badge">Płatne</span>
+          <div class="thumb-image-container__duration">08:45</div>
+        </div>
+        <div class="video-thumb__info">
+          <a href="/videos/polish-paid-303" class="video-thumb__title">Scena Premium</a>
+        </div>
+      </div>
+
+      <!-- 6. Watched + Paid combined (should not double-count hiddenCount) -->
+      <div class="thumb-list__item video-thumb" data-video-id="wp-401">
+        <div class="thumb-image-container">
+          <img src="wp1.jpg" alt="Watched and Paid" />
+          <div class="thumb-image-container__watched" data-role="video-watched">Watched</div>
+          <div class="thumb-image-container__paid" data-role="video-paid">Paid</div>
+          <div class="thumb-image-container__duration">15:10</div>
+        </div>
+        <div class="video-thumb__info">
+          <a href="/videos/watched-paid-401" class="video-thumb__title">Already Seen Paid Video</a>
+        </div>
+      </div>
+
+      <!-- 7. False-positive guard: Regular free video with "Online" and "Paid" in title/URL -->
+      <div class="thumb-list__item video-thumb" data-video-id="free-501" data-role="video-thumb">
+        <div class="thumb-image-container">
+          <img src="free1.jpg" alt="Free Video 1" />
+          <div class="thumb-image-container__duration">09:12</div>
+        </div>
+        <div class="video-thumb__info">
+          <a href="/videos/online-paid-story-501" class="video-thumb__title">Online Paid Story Not Actually Paid</a>
+        </div>
+      </div>
+
+      <!-- 8. Regular unwatched free video -->
+      <div class="thumb-list__item video-thumb" data-video-id="free-502" data-role="video-thumb">
+        <div class="thumb-image-container">
+          <img src="free2.jpg" alt="Free Video 2" />
+          <div class="thumb-image-container__duration">14:30</div>
+        </div>
+        <div class="video-thumb__info">
+          <a href="/videos/regular-free-502" class="video-thumb__title">Regular Free Video</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

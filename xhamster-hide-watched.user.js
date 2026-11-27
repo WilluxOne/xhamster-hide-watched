@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         xHamster - Hide Watched Videos
+// @name         xHamster - Hide Watched, Online & Paid Videos
 // @namespace    https://github.com/WilluxOne/xhamster-hide-watched
-// @version      1.2.0
-// @description  Automatycznie ukrywa już obejrzane filmy z oznaczeniem 'Watched' na xhamster.com i wszystkich podstronach. Zawiera menu kontekstowe pod prawym przyciskiem myszy (otwórz w nowej karcie, oznacz jako obejrzane), prosty pływający interfejs i aktualizacje z GitHuba.
+// @version      1.3.0
+// @description  Automatycznie ukrywa obejrzane filmy ('Watched'), kamerki ('Online') oraz płatne treści ('Paid') na xhamster.com i wszystkich podstronach. Zawiera menu kontekstowe pod prawym przyciskiem myszy (otwórz w nowej karcie, oznacz jako obejrzane), konfigurację filtrów w pływającym interfejsie i aktualizacje z GitHuba.
 // @author       WilluxOne
 // @match        *://*.xhamster.com/*
 // @match        *://xhamster.com/*
@@ -68,11 +68,17 @@
       this.enabled = Storage.get('enabled', true);
       this.mode = Storage.get('mode', 'hide'); // 'hide' (display:none) lub 'dim' (grayscale+opacity)
       this.minimized = Storage.get('minimized', false);
+      this.hideWatched = Storage.get('hide_watched', true);
+      this.hideOnline = Storage.get('hide_online', true);
+      this.hidePaid = Storage.get('hide_paid', true);
       this.manualWatched = new Set(Storage.get('manual_watched', []));
 
       this.stats = {
         totalVideos: 0,
         watchedCount: 0,
+        onlineCount: 0,
+        paidCount: 0,
+        hiddenCount: 0,
         unwatchedCount: 0
       };
 
@@ -104,13 +110,15 @@
 
     getVideoIdentifier(card) {
       if (!card) return null;
-      const id = card.getAttribute('data-video-id');
+      const id = card.getAttribute('data-video-id') ||
+                 card.getAttribute('data-model-id') ||
+                 card.getAttribute('data-cam-id');
       if (id) return String(id).trim();
 
-      const link = card.querySelector('a[href*="/videos/"]');
+      const link = card.querySelector('a[href*="/videos/"], a[href*="/cams/"]');
       if (link) {
         const href = link.getAttribute('href') || link.href || '';
-        const match = href.match(/\/videos\/([^?#]+)/);
+        const match = href.match(/\/(?:videos|cams)\/([^?#]+)/);
         if (match) return match[1].trim();
       }
       return null;
@@ -207,28 +215,52 @@
       if (this.document.getElementById('xh-hider-styles')) return;
 
       const css = `
-        /* --- Style ukrywania filmów Watched na xHamster --- */
-        body.xh-hide-watched-active.xh-mode-hide [data-xh-watched="true"],
-        body.xh-hide-watched-active.xh-mode-hide .thumb-list__item:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-mode-hide .thumb-list__item:has(.thumb-image-container__watched),
-        body.xh-hide-watched-active.xh-mode-hide .video-thumb:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-mode-hide .video-thumb:has(.thumb-image-container__watched),
-        body.xh-hide-watched-active.xh-mode-hide [data-video-id]:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-mode-hide [data-video-id]:has(.thumb-image-container__watched) {
+        /* --- Style ukrywania kart Watched, Online i Paid na xHamster --- */
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-xh-watched="true"],
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .thumb-list__item:has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .thumb-list__item:has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .video-thumb:has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .video-thumb:has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-video-id]:has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-video-id]:has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-hide [data-xh-online="true"],
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-hide .thumb-list__item:has([data-role="cam-online"]),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-hide .thumb-list__item:has(.thumb-image-container__online),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-hide .cam-thumb:has([data-role="cam-online"]),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-hide .cam-thumb:has(.thumb-image-container__online),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide [data-xh-paid="true"],
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .thumb-list__item:has([data-role="video-paid"]),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .thumb-list__item:has(.thumb-image-container__paid),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .video-thumb:has([data-role="video-paid"]),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .video-thumb:has(.thumb-image-container__paid),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide [data-video-id]:has([data-role="video-paid"]),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide [data-video-id]:has(.thumb-image-container__paid),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .thumb-list__item:has(a[href*="faphouse.com"]) {
           display: none !important;
         }
 
         /* --- Tryb półprzezroczysty (Dim) --- */
-        body.xh-hide-watched-active.xh-mode-dim [data-xh-watched="true"],
-        body.xh-hide-watched-active.xh-mode-dim .thumb-list__item:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-mode-dim .video-thumb:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-mode-dim [data-video-id]:has([data-role="video-watched"]) {
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"],
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .thumb-list__item:has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .thumb-list__item:has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .video-thumb:has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-video-id]:has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-dim [data-xh-online="true"],
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-dim .thumb-list__item:has([data-role="cam-online"]),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-dim .thumb-list__item:has(.thumb-image-container__online),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-xh-paid="true"],
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has([data-role="video-paid"]),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has(.thumb-image-container__paid),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .video-thumb:has([data-role="video-paid"]),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-video-id]:has([data-role="video-paid"]) {
           opacity: 0.18 !important;
           filter: grayscale(100%) !important;
           transform: scale(0.97) !important;
           transition: opacity 0.2s ease, filter 0.2s ease !important;
         }
-        body.xh-hide-watched-active.xh-mode-dim [data-xh-watched="true"]:hover {
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"]:hover,
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-dim [data-xh-online="true"]:hover,
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-xh-paid="true"]:hover {
           opacity: 0.85 !important;
           filter: grayscale(0%) !important;
         }
@@ -358,10 +390,15 @@
         .xh-close-modal:hover { color: #fff; }
 
         .xh-setting-row {
-          margin-bottom: 12px;
+          margin-bottom: 10px;
           display: flex;
           justify-content: space-between;
           align-items: center;
+        }
+        .xh-section-divider {
+          height: 1px;
+          background: #2a2a2a;
+          margin: 10px 0;
         }
         .xh-setting-label {
           color: #ddd;
@@ -501,11 +538,10 @@
       if (!this.document || !this.document.body) return;
       const body = this.document.body;
 
-      if (this.enabled) {
-        body.classList.add('xh-hide-watched-active');
-      } else {
-        body.classList.remove('xh-hide-watched-active');
-      }
+      body.classList.toggle('xh-hide-watched-active', !!this.enabled);
+      body.classList.toggle('xh-filter-watched', !!this.hideWatched);
+      body.classList.toggle('xh-filter-online', !!this.hideOnline);
+      body.classList.toggle('xh-filter-paid', !!this.hidePaid);
 
       body.classList.remove('xh-mode-hide', 'xh-mode-dim');
       body.classList.add(`xh-mode-${this.mode}`);
@@ -518,6 +554,27 @@
       this.updateWidgetUI();
     }
 
+    setHideWatched(value) {
+      this.hideWatched = !!value;
+      Storage.set('hide_watched', this.hideWatched);
+      this.applyClasses();
+      this.scan();
+    }
+
+    setHideOnline(value) {
+      this.hideOnline = !!value;
+      Storage.set('hide_online', this.hideOnline);
+      this.applyClasses();
+      this.scan();
+    }
+
+    setHidePaid(value) {
+      this.hidePaid = !!value;
+      Storage.set('hide_paid', this.hidePaid);
+      this.applyClasses();
+      this.scan();
+    }
+
     setMode(newMode) {
       this.mode = newMode === 'dim' ? 'dim' : 'hide';
       Storage.set('mode', this.mode);
@@ -525,15 +582,22 @@
       this.updateWidgetUI();
     }
 
-    // --- DOM Scanner: Identyfikacja obejrzanych wideo i tagowanie węzłów ---
+    // --- DOM Scanner: Identyfikacja kart Watched, Online i Paid oraz tagowanie węzłów ---
     scan() {
       if (!this.document) return this.stats;
 
       const cardSelectors = [
         '.thumb-list__item',
         '.video-thumb',
+        '.cam-thumb',
+        '.live-cam-thumb',
+        '.model-thumb',
         '[data-video-id]',
+        '[data-model-id]',
+        '[data-cam-id]',
         '[data-role="video-thumb"]',
+        '[data-role="cam-thumb"]',
+        '[data-role="model-thumb"]',
         'article[data-role="video-thumb"]',
         '.thumb-item'
       ].join(', ');
@@ -541,16 +605,30 @@
       const allCards = Array.from(this.document.querySelectorAll(cardSelectors));
       const uniqueCards = new Set();
       allCards.forEach(el => {
-        const topCard = el.closest('.thumb-list__item') || el.closest('.video-thumb') || el.closest('[data-video-id]') || el;
+        const topCard = el.closest('.thumb-list__item') ||
+                        el.closest('.video-thumb') ||
+                        el.closest('.cam-thumb') ||
+                        el.closest('.model-thumb') ||
+                        el.closest('[data-video-id]') ||
+                        el.closest('[data-model-id]') ||
+                        el.closest('[data-cam-id]') ||
+                        el;
         uniqueCards.add(topCard);
       });
 
       let watched = 0;
+      let online = 0;
+      let paid = 0;
+      let hidden = 0;
       let total = 0;
 
       uniqueCards.forEach(card => {
         total++;
-        if (this.isWatchedCard(card)) {
+        const isWatched = this.isWatchedCard(card);
+        const isOnline = this.isOnlineCard(card);
+        const isPaid = this.isPaidCard(card);
+
+        if (isWatched) {
           card.setAttribute('data-xh-watched', 'true');
           card.classList.add('xh-watched-item');
           watched++;
@@ -558,14 +636,88 @@
           card.removeAttribute('data-xh-watched');
           card.classList.remove('xh-watched-item');
         }
+
+        if (isOnline) {
+          card.setAttribute('data-xh-online', 'true');
+          card.classList.add('xh-online-item');
+          online++;
+        } else {
+          card.removeAttribute('data-xh-online');
+          card.classList.remove('xh-online-item');
+        }
+
+        if (isPaid) {
+          card.setAttribute('data-xh-paid', 'true');
+          card.classList.add('xh-paid-item');
+          paid++;
+        } else {
+          card.removeAttribute('data-xh-paid');
+          card.classList.remove('xh-paid-item');
+        }
+
+        if ((this.hideWatched && isWatched) || (this.hideOnline && isOnline) || (this.hidePaid && isPaid)) {
+          hidden++;
+        }
       });
 
       this.stats.totalVideos = total;
       this.stats.watchedCount = watched;
-      this.stats.unwatchedCount = Math.max(0, total - watched);
+      this.stats.onlineCount = online;
+      this.stats.paidCount = paid;
+      this.stats.hiddenCount = hidden;
+      this.stats.unwatchedCount = Math.max(0, total - hidden);
 
       this.updateWidgetUI();
       return this.stats;
+    }
+
+    getBadgeText(el) {
+      if (!el) return '';
+      if (!el.querySelector || !el.querySelector('svg')) {
+        return (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      }
+      // Pomijamy węzły wewnątrz SVG (np. <title>), aby uniknąć zniekształcenia etykiety
+      let text = '';
+      const walk = (node) => {
+        if (node.nodeType === 3) {
+          text += node.nodeValue || '';
+        } else if (node.nodeType === 1 && node.tagName && node.tagName.toLowerCase() !== 'svg') {
+          for (let i = 0; i < node.childNodes.length; i++) {
+            walk(node.childNodes[i]);
+          }
+        }
+      };
+      walk(el);
+      return text.replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    hasBadgeWithText(card, acceptedTexts) {
+      if (!card) return false;
+      const badgeSelectors = [
+        '.thumb-image-container div',
+        '.thumb-image-container span',
+        '.thumb-image-container a',
+        '[class*="thumb-image"] div',
+        '[class*="thumb-image"] span',
+        '.video-thumb__badge',
+        '.cam-thumb__badge',
+        '[class*="badge"]',
+        '[class*="status"]'
+      ].join(', ');
+
+      const badges = card.querySelectorAll(badgeSelectors);
+      for (let i = 0; i < badges.length; i++) {
+        const el = badges[i];
+        // Wykluczamy kontenery tytułów i opisów pod miniaturą (ochrona przed false-positive)
+        if (el.closest('.video-thumb__info, .video-thumb__title, .cam-thumb__info, .cam-thumb__title')) {
+          continue;
+        }
+        const txt = this.getBadgeText(el);
+        if (acceptedTexts.includes(txt)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     isWatchedCard(card) {
@@ -592,16 +744,54 @@
         return true;
       }
 
-      // 4. Badanie etykiet tekstowych (np. "Watched", "Obejrzane") w badge'ach/czasie trwania
-      const badges = card.querySelectorAll('.thumb-image-container div, .thumb-image-container span, .video-thumb__badge');
-      for (let i = 0; i < badges.length; i++) {
-        const txt = (badges[i].textContent || '').trim().toLowerCase();
-        if (txt === 'watched' || txt === 'obejrzane') {
-          return true;
-        }
+      // 4. Badanie etykiet tekstowych (np. "Watched", "Obejrzane") w badge'ach
+      return this.hasBadgeWithText(card, ['watched', 'obejrzane']);
+    }
+
+    isOnlineCard(card) {
+      if (!card) return false;
+
+      // 1. Atrybuty data wskazujące status Online
+      if (card.getAttribute('data-is-online') === 'true' ||
+          card.querySelector('[data-role="cam-online"], [data-role="online-badge"], [data-role="live-badge"], [data-role="model-online"], [data-is-online="true"]')) {
+        return true;
       }
 
-      return false;
+      // 2. Klasy BEM / badge'y Online
+      if (card.querySelector('.thumb-image-container__online, [class*="thumb-image-container__online"], .cam-thumb__online, .online-badge, .badge-online, .badge--online, [class*="__online"]')) {
+        return true;
+      }
+
+      // 3. Etykieta tekstowa "Online" wewnątrz kontenera miniatury (ignoruje <svg>)
+      return this.hasBadgeWithText(card, ['online']);
+    }
+
+    isPaidCard(card) {
+      if (!card) return false;
+
+      // 1. Atrybuty i klasy na samej karcie
+      if (card.getAttribute('data-is-paid') === 'true' ||
+          card.matches('.video-thumb--type-faphouse, .video-thumb--paid, [data-role="faphouse-thumb"]')) {
+        return true;
+      }
+
+      // 2. Atrybuty data wewnątrz karty
+      if (card.querySelector('[data-role="video-paid"], [data-role="paid"], [data-role="paid-badge"], [data-role="faphouse"], [data-is-paid="true"]')) {
+        return true;
+      }
+
+      // 3. Klasy BEM / badge'y Paid i Faphouse
+      if (card.querySelector('.thumb-image-container__paid, [class*="thumb-image-container__paid"], .video-thumb__paid, .paid-badge, .badge-paid, .badge--paid, [class*="__paid"], [class*="faphouse"]')) {
+        return true;
+      }
+
+      // 4. Bezpośredni link do platformy płatnej Faphouse
+      if (card.querySelector('a[href*="faphouse.com"], a[href*="//faphouse."]')) {
+        return true;
+      }
+
+      // 5. Etykieta tekstowa "Paid" / "Płatne" / "Płatny" wewnątrz badge'a
+      return this.hasBadgeWithText(card, ['paid', 'płatne', 'płatny']);
     }
 
     markAsWatched(card) {
@@ -741,7 +931,7 @@
           return;
         }
 
-        const card = e.target.closest('.thumb-list__item, .video-thumb, [data-video-id], [data-role="video-thumb"], article');
+        const card = e.target.closest('.thumb-list__item, .video-thumb, .cam-thumb, .live-cam-thumb, .model-thumb, [data-video-id], [data-model-id], [data-cam-id], [data-role="video-thumb"], [data-role="cam-thumb"], article');
         if (!card) {
           this.hideContextMenu();
           return;
@@ -857,27 +1047,55 @@
 
       widget.innerHTML = `
         <div class="xh-pill-bar">
-          <button type="button" class="xh-toggle-btn" id="xh-toggle-pill" title="Kliknij, aby włączyć/wyłączyć ukrywanie widzianych filmów">
+          <button type="button" class="xh-toggle-btn" id="xh-toggle-pill" title="Kliknij, aby włączyć/wyłączyć ukrywanie kart">
             <span class="xh-indicator-dot ${this.enabled ? '' : 'off'}" id="xh-pill-dot"></span>
-            <span>Watched:</span>
-            <span class="xh-badge-count" id="xh-pill-count">${this.stats.watchedCount}</span>
+            <span>Ukryte:</span>
+            <span class="xh-badge-count" id="xh-pill-count">${this.stats.hiddenCount}</span>
           </button>
           <button type="button" class="xh-gear-btn" id="xh-open-settings" title="Opcje i aktualizacje">&#9881;</button>
         </div>
 
         <div id="xh-settings-modal">
           <div class="xh-modal-title">
-            <span>xHamster Watched Hider</span>
+            <span>xHamster Content Hider</span>
             <span class="xh-close-modal" id="xh-close-settings">&times;</span>
           </div>
 
           <div class="xh-setting-row">
-            <span class="xh-setting-label">Ukrywaj obejrzane:</span>
+            <span class="xh-setting-label">Ukrywanie aktywne:</span>
             <label class="xh-switch">
               <input type="checkbox" id="xh-toggle-enabled" ${this.enabled ? 'checked' : ''} />
               <span class="xh-slider"></span>
             </label>
           </div>
+
+          <div class="xh-section-divider"></div>
+
+          <div class="xh-setting-row">
+            <span class="xh-setting-label">Ukrywaj Watched (Obejrzane):</span>
+            <label class="xh-switch">
+              <input type="checkbox" id="xh-toggle-watched" ${this.hideWatched ? 'checked' : ''} />
+              <span class="xh-slider"></span>
+            </label>
+          </div>
+
+          <div class="xh-setting-row">
+            <span class="xh-setting-label">Ukrywaj Online (Kamerki):</span>
+            <label class="xh-switch">
+              <input type="checkbox" id="xh-toggle-online" ${this.hideOnline ? 'checked' : ''} />
+              <span class="xh-slider"></span>
+            </label>
+          </div>
+
+          <div class="xh-setting-row">
+            <span class="xh-setting-label">Ukrywaj Paid (Płatne):</span>
+            <label class="xh-switch">
+              <input type="checkbox" id="xh-toggle-paid" ${this.hidePaid ? 'checked' : ''} />
+              <span class="xh-slider"></span>
+            </label>
+          </div>
+
+          <div class="xh-section-divider"></div>
 
           <div class="xh-setting-row">
             <span class="xh-setting-label">Tryb wizualny:</span>
@@ -888,9 +1106,12 @@
           </div>
 
           <div class="xh-stats-box">
-            <div><span>Obejrzane (ukryte):</span> <span class="xh-stats-val" id="xh-stat-watched">${this.stats.watchedCount}</span></div>
-            <div><span>Pozostałe nowe:</span> <span class="xh-stats-val" id="xh-stat-unwatched">${this.stats.unwatchedCount}</span></div>
-            <div><span>Wszystkie filmy:</span> <span class="xh-stats-val" id="xh-stat-total">${this.stats.totalVideos}</span></div>
+            <div><span>Obejrzane (Watched):</span> <span class="xh-stats-val" id="xh-stat-watched">${this.stats.watchedCount}</span></div>
+            <div><span>Kamerki (Online):</span> <span class="xh-stats-val" id="xh-stat-online">${this.stats.onlineCount}</span></div>
+            <div><span>Płatne (Paid):</span> <span class="xh-stats-val" id="xh-stat-paid">${this.stats.paidCount}</span></div>
+            <div><span>Ukryte łącznie:</span> <span class="xh-stats-val" id="xh-stat-hidden">${this.stats.hiddenCount}</span></div>
+            <div><span>Pozostałe widoczne:</span> <span class="xh-stats-val" id="xh-stat-unwatched">${this.stats.unwatchedCount}</span></div>
+            <div><span>Wszystkie karty:</span> <span class="xh-stats-val" id="xh-stat-total">${this.stats.totalVideos}</span></div>
             <div><span>Ręcznie oznaczone:</span> <span class="xh-stats-val" id="xh-stat-manual">${this.manualWatched.size}</span></div>
           </div>
 
@@ -899,7 +1120,7 @@
             <button type="button" class="xh-btn" id="xh-clear-manual-btn" title="Czyści pamięć ręcznie oznaczonych filmów">Reset ręcznych</button>
           </div>
           <div class="xh-actions">
-            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.2.0)</a>
+            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.3.0)</a>
           </div>
         </div>
       `;
@@ -912,6 +1133,9 @@
       const closeBtn = widget.querySelector('#xh-close-settings');
       const modal = widget.querySelector('#xh-settings-modal');
       const toggleCheckbox = widget.querySelector('#xh-toggle-enabled');
+      const toggleWatched = widget.querySelector('#xh-toggle-watched');
+      const toggleOnline = widget.querySelector('#xh-toggle-online');
+      const togglePaid = widget.querySelector('#xh-toggle-paid');
       const modeSelect = widget.querySelector('#xh-mode-select');
       const rescanBtn = widget.querySelector('#xh-rescan-btn');
       const clearManualBtn = widget.querySelector('#xh-clear-manual-btn');
@@ -938,6 +1162,24 @@
       if (toggleCheckbox) {
         toggleCheckbox.addEventListener('change', (e) => {
           this.setEnabled(e.target.checked);
+        });
+      }
+
+      if (toggleWatched) {
+        toggleWatched.addEventListener('change', (e) => {
+          this.setHideWatched(e.target.checked);
+        });
+      }
+
+      if (toggleOnline) {
+        toggleOnline.addEventListener('change', (e) => {
+          this.setHideOnline(e.target.checked);
+        });
+      }
+
+      if (togglePaid) {
+        togglePaid.addEventListener('change', (e) => {
+          this.setHidePaid(e.target.checked);
         });
       }
 
@@ -970,9 +1212,15 @@
       const dot = this.document.getElementById('xh-pill-dot');
       const count = this.document.getElementById('xh-pill-count');
       const toggle = this.document.getElementById('xh-toggle-enabled');
+      const toggleWatched = this.document.getElementById('xh-toggle-watched');
+      const toggleOnline = this.document.getElementById('xh-toggle-online');
+      const togglePaid = this.document.getElementById('xh-toggle-paid');
       const modeSelect = this.document.getElementById('xh-mode-select');
 
       const statWatched = this.document.getElementById('xh-stat-watched');
+      const statOnline = this.document.getElementById('xh-stat-online');
+      const statPaid = this.document.getElementById('xh-stat-paid');
+      const statHidden = this.document.getElementById('xh-stat-hidden');
       const statUnwatched = this.document.getElementById('xh-stat-unwatched');
       const statTotal = this.document.getElementById('xh-stat-total');
       const statManual = this.document.getElementById('xh-stat-manual');
@@ -983,18 +1231,22 @@
       }
 
       if (count) {
-        count.textContent = String(this.stats.watchedCount);
+        count.textContent = String(this.stats.hiddenCount);
       }
 
-      if (toggle) {
-        toggle.checked = this.enabled;
-      }
+      if (toggle) toggle.checked = this.enabled;
+      if (toggleWatched) toggleWatched.checked = this.hideWatched;
+      if (toggleOnline) toggleOnline.checked = this.hideOnline;
+      if (togglePaid) togglePaid.checked = this.hidePaid;
 
       if (modeSelect) {
         modeSelect.value = this.mode;
       }
 
       if (statWatched) statWatched.textContent = String(this.stats.watchedCount);
+      if (statOnline) statOnline.textContent = String(this.stats.onlineCount);
+      if (statPaid) statPaid.textContent = String(this.stats.paidCount);
+      if (statHidden) statHidden.textContent = String(this.stats.hiddenCount);
       if (statUnwatched) statUnwatched.textContent = String(this.stats.unwatchedCount);
       if (statTotal) statTotal.textContent = String(this.stats.totalVideos);
       if (statManual) statManual.textContent = String(this.manualWatched.size);
@@ -1005,6 +1257,15 @@
         try {
           GM_registerMenuCommand('👁️ Przełącz ukrywanie (Włącz / Wyłącz)', () => {
             this.setEnabled(!this.enabled);
+          });
+          GM_registerMenuCommand('🔴 Przełącz filtr: Watched (Obejrzane)', () => {
+            this.setHideWatched(!this.hideWatched);
+          });
+          GM_registerMenuCommand('🟣 Przełącz filtr: Online (Kamerki)', () => {
+            this.setHideOnline(!this.hideOnline);
+          });
+          GM_registerMenuCommand('🟡 Przełącz filtr: Paid (Płatne)', () => {
+            this.setHidePaid(!this.hidePaid);
           });
           GM_registerMenuCommand('🔄 Skanuj stronę ponownie', () => {
             this.scan();

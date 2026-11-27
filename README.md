@@ -1,20 +1,18 @@
-# xHamster Watched Video Hider (Tampermonkey Userscript)
+# xHamster Watched, Online & Paid Video Hider (Tampermonkey Userscript)
 
-Skrypt Tampermonkey do automatycznego wykrywania i ukrywania filmów oznaczonych etykietą **Watched** (Obejrzane) na stronie `https://xhamster.com` oraz wszystkich jej podstronach (strona główna, wyszukiwarka, kategorie, tagi, kanały twórców, podgląd wideo i subdomeny regionalne).
+Skrypt Tampermonkey do automatycznego wykrywania i ukrywania filmów oznaczonych etykietą **Watched** (Obejrzane), kart kamerek na żywo ze znacznikiem **Online** oraz płatnych treści **Paid** (Faphouse / Płatne) na stronie `https://xhamster.com` oraz wszystkich jej podstronach (strona główna, wyszukiwarka, kategorie, tagi, kanały twórców, podgląd wideo i subdomeny regionalne).
 
 ## Główne Funkcje
 
+- **Trzy niezależne filtry treści (z osobnymi przełącznikami w ustawieniach i menu Tampermonkey):**
+  - **Watched (Obejrzane):** atrybuty `[data-role="video-watched"]`, klasy `.thumb-image-container__watched` / `[class*="video-watched"]`, tekst `"Watched"` / `"Obejrzane"` oraz ręcznie oznaczone pozycje.
+  - **Online (Kamerki na żywo):** atrybuty `[data-role="cam-online"]` / `[data-role="online-badge"]` / `[data-is-online="true"]`, klasy `.thumb-image-container__online` / `.online-badge` oraz tekst `"Online"` w kontenerze miniatury (z pominięciem `<svg>` i tytułu karty).
+  - **Paid (Płatne / Faphouse):** atrybuty `[data-role="video-paid"]` / `[data-is-paid="true"]`, klasy `.thumb-image-container__paid` / `[class*="faphouse"]`, linki do `faphouse.com` oraz tekst `"Paid"` / `"Płatne"` / `"Płatny"` w badge'u miniatury.
 - **Ręczne oznaczanie prawym przyciskiem myszy (Context Menu):**
-  - Kliknięcie prawym przyciskiem myszy (PPM) na dowolnym kafelku wideo otwiera dedykowane menu kontekstowe z opcją **👁️ Oznacz jako obejrzane (Ukryj)** lub **↩️ Cofnij oznaczenie (Pokaż)**.
-  - Szybkie akcje: bezpośrednie otwieranie w nowej karcie oraz kopiowanie linku do schowka.
+  - Kliknięcie prawym przyciskiem myszy (PPM) na dowolnym kafelku wideo lub kamerki otwiera dedykowane menu kontekstowe z opcją **🔗 Otwórz w nowej karcie**, **👁️ Oznacz jako obejrzane (Ukryj)** / **↩️ Cofnij oznaczenie (Pokaż)** oraz **📋 Kopiuj link do filmu**.
   - Skrót `Shift + Prawy klik` pozwala w każdej chwili otworzyć standardowe, domyślne menu przeglądarki.
   - Ręcznie oznaczone filmy są trwale zapamiętywane w pamięci rozszerzenia (`Storage / GM_setValue`).
-- **Wielopoziomowe wykrywanie:**
-  - Standardowe atrybuty: `[data-role="video-watched"]`
-  - Klasy BEM: `.thumb-image-container__watched`, `[class*="video-watched"]`
-  - Etykiety tekstowe w badge'ach: `"Watched"`, `"Obejrzane"`
-  - Lista ręcznie oznaczonych pozycji użytkownika.
-- **Błyskawiczne ukrywanie bez migotania:** Wykorzystanie selektorów CSS `:has()` w silniku przeglądarki Chromium / Brave.
+- **Błyskawiczne ukrywanie bez migotania:** Wykorzystanie selektorów CSS `:has()` w silniku przeglądarki Chromium / Brave z niezależnym sterowaniem klasami filtrów na `body`.
 - **Wsparcie dla SPA i Infinite Scroll:** Monitorowanie doładowywania kolejnych kafelków przez zoptymalizowany `MutationObserver` z debouncingiem (`100ms`).
 - **Pływający interfejs (Floating UI Widget):**
   - Kompaktowy pasek (Pill Bar) w prawym dolnym rogu ekranu z licznikiem ukrytych filmów w czasie rzeczywistym.
