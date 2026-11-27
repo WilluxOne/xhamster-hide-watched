@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xHamster - Hide Watched, Online & Paid Videos
 // @namespace    https://github.com/WilluxOne/xhamster-hide-watched
-// @version      1.3.0
+// @version      1.4.0
 // @description  Automatycznie ukrywa obejrzane filmy ('Watched'), kamerki ('Online') oraz płatne treści ('Paid') na xhamster.com i wszystkich podstronach. Zawiera menu kontekstowe pod prawym przyciskiem myszy (otwórz w nowej karcie, oznacz jako obejrzane), konfigurację filtrów w pływającym interfejsie i aktualizacje z GitHuba.
 // @author       WilluxOne
 // @match        *://*.xhamster.com/*
@@ -278,6 +278,12 @@
           user-select: none;
         }
 
+        .xh-widget-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+
         .xh-pill-bar {
           display: flex;
           align-items: center;
@@ -293,6 +299,29 @@
         .xh-pill-bar:hover {
           border-color: rgba(255, 255, 255, 0.28);
           box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+        }
+
+        .xh-scroll-top-btn {
+          width: 34px;
+          height: 34px;
+          padding: 0;
+          background: rgba(26, 26, 26, 0.94);
+          backdrop-filter: blur(10px);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 50%;
+          color: #f1f1f1;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          transition: all 0.2s ease;
+        }
+        .xh-scroll-top-btn:hover {
+          border-color: rgba(255, 255, 255, 0.28);
+          color: #fff;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+          transform: translateY(-2px);
         }
 
         .xh-toggle-btn {
@@ -1038,6 +1067,31 @@
       this.activeContextCard = null;
     }
 
+    // --- Przewijanie na górę strony ---
+    scrollToTop() {
+      if (this.window && typeof this.window.scrollTo === 'function') {
+        try {
+          this.window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        } catch (e) {
+          try {
+            this.window.scrollTo(0, 0);
+          } catch (err) {}
+        }
+      }
+
+      if (this.document) {
+        try {
+          if (this.document.documentElement) {
+            this.document.documentElement.scrollTop = 0;
+          }
+          if (this.document.body) {
+            this.document.body.scrollTop = 0;
+          }
+        } catch (e) {}
+      }
+    }
+
     // --- Pływający interfejs UI ---
     renderWidget() {
       if (!this.document || this.document.getElementById('xh-hider-widget')) return;
@@ -1046,13 +1100,21 @@
       widget.id = 'xh-hider-widget';
 
       widget.innerHTML = `
-        <div class="xh-pill-bar">
-          <button type="button" class="xh-toggle-btn" id="xh-toggle-pill" title="Kliknij, aby włączyć/wyłączyć ukrywanie kart">
-            <span class="xh-indicator-dot ${this.enabled ? '' : 'off'}" id="xh-pill-dot"></span>
-            <span>Ukryte:</span>
-            <span class="xh-badge-count" id="xh-pill-count">${this.stats.hiddenCount}</span>
+        <div class="xh-widget-row">
+          <div class="xh-pill-bar">
+            <button type="button" class="xh-toggle-btn" id="xh-toggle-pill" title="Kliknij, aby włączyć/wyłączyć ukrywanie kart">
+              <span class="xh-indicator-dot ${this.enabled ? '' : 'off'}" id="xh-pill-dot"></span>
+              <span>Ukryte:</span>
+              <span class="xh-badge-count" id="xh-pill-count">${this.stats.hiddenCount}</span>
+            </button>
+            <button type="button" class="xh-gear-btn" id="xh-open-settings" title="Opcje i aktualizacje">&#9881;</button>
+          </div>
+          <button type="button" class="xh-scroll-top-btn" id="xh-scroll-top-btn" title="Przewiń na górę strony" aria-label="Przewiń na górę strony">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 19V5"></path>
+              <polyline points="5 12 12 5 19 12"></polyline>
+            </svg>
           </button>
-          <button type="button" class="xh-gear-btn" id="xh-open-settings" title="Opcje i aktualizacje">&#9881;</button>
         </div>
 
         <div id="xh-settings-modal">
@@ -1120,7 +1182,7 @@
             <button type="button" class="xh-btn" id="xh-clear-manual-btn" title="Czyści pamięć ręcznie oznaczonych filmów">Reset ręcznych</button>
           </div>
           <div class="xh-actions">
-            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.3.0)</a>
+            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.4.0)</a>
           </div>
         </div>
       `;
@@ -1130,6 +1192,7 @@
 
       const pillBtn = widget.querySelector('#xh-toggle-pill');
       const gearBtn = widget.querySelector('#xh-open-settings');
+      const scrollTopBtn = widget.querySelector('#xh-scroll-top-btn');
       const closeBtn = widget.querySelector('#xh-close-settings');
       const modal = widget.querySelector('#xh-settings-modal');
       const toggleCheckbox = widget.querySelector('#xh-toggle-enabled');
@@ -1143,6 +1206,13 @@
       if (pillBtn) {
         pillBtn.addEventListener('click', () => {
           this.setEnabled(!this.enabled);
+        });
+      }
+
+      if (scrollTopBtn) {
+        scrollTopBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.scrollToTop();
         });
       }
 

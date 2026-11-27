@@ -3,7 +3,7 @@
 **Data utworzenia:** 2026-11-17  
 **Autor:** WilluxOne  
 **Środowisko:** Windows 11 x64, Node.js v24.20.0, Tampermonkey (Brave/Chromium/Firefox)  
-**Stan projektu:** Zakończony pomyślnie (Etap v1.3.0 – dodano filtrowanie kart ze znacznikami Online i Paid oraz niezależne przełączniki filtrów)
+**Stan projektu:** Zakończony pomyślnie (Etap v1.4.0 – dodano przycisk przewijania do góry strony #xh-scroll-top-btn obok paska .xh-pill-bar)
 
 ---
 
@@ -35,7 +35,8 @@ Skrypt identyfikuje pozycje oznaczone jako już obejrzane (**Watched**) oraz ofe
    - Przechwytywanie zdarzeń `popstate`, `hashchange` oraz nadpisanie `history.pushState` dla natychmiastowego skanowania przy przejściach wewnątrz aplikacji SPA.
 
 5. **Interfejs Użytkownika (Floating Widget UI):**
-   - Dyskretny pasek "Pill" w prawym dolnym rogu (`bottom: 24px; right: 24px; z-index: 99999999`) ze wskaźnikiem stanu (zielona/czerwona dioda) oraz licznikiem ukrytych pozycji.
+   - Dyskretny kontener `.xh-widget-row` (`display: flex; align-items: center; gap: 8px`) w prawym dolnym rogu (`bottom: 24px; right: 24px; z-index: 99999999`), mieszczący pasek `.xh-pill-bar` ze wskaźnikiem stanu (zielona/czerwona dioda) oraz licznikiem ukrytych pozycji.
+   - Okrągły przycisk/ikona przewijania do góry (`#xh-scroll-top-btn` / `.xh-scroll-top-btn`) umieszczony bezpośrednio obok `.xh-pill-bar` w prawym dolnym rogu, z ikoną SVG strzałki w górę, wywołujący metodę `scrollToTop()` (płynne przewijanie `window.scrollTo({ top: 0, behavior: 'smooth' })` z bezpiecznym fallbackiem `scrollTo(0, 0)` i zerowaniem `scrollTop`).
    - Rozwijany modal opcji (trybik ⚙️): przełącznik ON/OFF, wybór trybu (Ukrycie / Dim), licznik na żywo (ukryte / nowe / suma), przycisk odświeżenia skanu oraz link do aktualizacji na GitHubie.
    - Rejestracja natywnych poleceń w menu Tampermonkey (`GM_registerMenuCommand`).
 
@@ -54,7 +55,7 @@ Zestaw testów weryfikuje:
 - Poprawne nadawanie atrybutów `data-xh-watched`.
 - Przełączanie klas na `body` przy zmianie stanu (aktywny / nieaktywny) oraz trybu (`hide` vs `dim`).
 - Reakcję `MutationObserver` na dynamicznie dołączane karty wideo.
-- Poprawność generowania i zdarzeń wstrzykiwanego widżetu UI.
+- Poprawność generowania i zdarzeń wstrzykiwanego widżetu UI (w tym `.xh-widget-row`, `#xh-scroll-top-btn`, płynne przewijanie `scrollToTop()` oraz bezpieczny fallback w `tests/scroll_top.test.js`).
 - Przypadki brzegowe: 0 obejrzanych filmów oraz alternatywne wersje językowe ("Obejrzane").
 
 ### Publikacja:
@@ -78,6 +79,11 @@ Na Pulpicie utworzono skrót:
 
 ## 5. Historia Wersji i Zrealizowane Zadania
 
+- **v1.4.0 (2026-11-27):**
+  - Dodano przycisk/ikonę przewijania na górę strony (`#xh-scroll-top-btn` / `.xh-scroll-top-btn`) z ikoną SVG strzałki w górę, umieszczony w kontenerze `.xh-widget-row` obok pływającego paska UI (`.xh-pill-bar`) w prawym dolnym rogu ekranu.
+  - Zaimplementowano metodę `scrollToTop()` w `XHamsterWatchedHider` obsługującą płynne przewijanie na górę strony (`window.scrollTo({ top: 0, behavior: 'smooth' })`) oraz bezpieczny fallback (`scrollTo(0, 0)` i zerowanie `scrollTop`).
+  - Zaktualizowano wersję do `1.4.0` w nagłówku `@version`, przycisku GitHub w widżecie, `package.json` oraz w wydaniu `1. Kompilacja/xhamster-hide-watched.user.js`.
+  - Rozszerzono testy automatyczne o `tests/scroll_top.test.js` (weryfikacja DOM `.xh-widget-row` i `#xh-scroll-top-btn`, reguł CSS, płynnego przewijania i fallbacku przy wyjątku).
 - **v1.3.0 (2026-11-27):**
   - Dodano automatyczne wykrywanie i ukrywanie kart ze znacznikiem **Online** (kamerki na żywo, `data-xh-online="true"`) oraz **Paid** (płatne / Faphouse, `data-xh-paid="true"`).
   - Dodano niezależne przełączniki filtrów (`hideWatched`, `hideOnline`, `hidePaid`) w panelu ustawień oraz w menu Tampermonkey (`GM_registerMenuCommand`) wraz z oddzielnymi statystykami na żywo i licznikiem `hiddenCount`.

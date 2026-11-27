@@ -15,7 +15,8 @@ Skrypt Tampermonkey do automatycznego wykrywania i ukrywania filmów oznaczonych
 - **Błyskawiczne ukrywanie bez migotania:** Wykorzystanie selektorów CSS `:has()` w silniku przeglądarki Chromium / Brave z niezależnym sterowaniem klasami filtrów na `body`.
 - **Wsparcie dla SPA i Infinite Scroll:** Monitorowanie doładowywania kolejnych kafelków przez zoptymalizowany `MutationObserver` z debouncingiem (`100ms`).
 - **Pływający interfejs (Floating UI Widget):**
-  - Kompaktowy pasek (Pill Bar) w prawym dolnym rogu ekranu z licznikiem ukrytych filmów w czasie rzeczywistym.
+  - Kompaktowy pasek (`.xh-pill-bar`) w prawym dolnym rogu ekranu z licznikiem ukrytych filmów w czasie rzeczywistym, umieszczony w układzie `.xh-widget-row`.
+  - Okrągły przycisk/ikona przewijania do góry (`#xh-scroll-top-btn`) umieszczony bezpośrednio obok pływającego paska UI (`.xh-pill-bar`) w prawym dolnym rogu, zapewniający płynne przewinięcie strony na samą górę (z bezpiecznym fallbackiem przy braku obsługi płynnego przewijania).
   - Szybkie przełączanie ON/OFF jednym kliknięciem.
   - Rozwijany panel ustawień (trybik ⚙️):
     - Wybór trybu: **Ukryj całkowicie** (`display: none`) lub **Wyszarz/Półprzezroczysty** (Dim).
@@ -56,5 +57,21 @@ W przypadku repozytorium prywatnego na GitHubie, aby Tampermonkey mógł pobiera
 
 - `xhamster-hide-watched.user.js` – Główny kod produkcyjny skryptu userscript.
 - `1. Kompilacja/` – Gotowy do bezpośredniego użycia plik instalacyjny.
-- `tests/` – Zestaw testów jednostkowych i symulacji DOM w Node.js (`npm test`).
+- `tests/` – Zestaw testów jednostkowych i symulacji DOM w Node.js (`npm test`, w tym `tests/hider_core.test.js`, `tests/online_paid.test.js`, `tests/scroll_top.test.js`).
 - `PROJECT_CONTEXT.md` – Pełny stan techniczny i dokumentacja cyklu życia projektu.
+
+---
+
+## Wersje i Historia Zmian
+
+- **v1.4.0 (2026-11-27):**
+  - Dodano przycisk/ikonę przewijania na górę strony (`#xh-scroll-top-btn`) obok pływającego paska UI (`.xh-pill-bar`) w prawym dolnym rogu z płynnym przewijaniem (`smooth`) i fallbackiem.
+  - Rozszerzono pakiet testów automatycznych o `tests/scroll_top.test.js`.
+- **v1.3.0 (2026-11-27):**
+  - Dodano niezależne filtrowanie kart ze znacznikami **Online** (kamerki na żywo) oraz **Paid** (płatne / Faphouse).
+- **v1.2.0 (2026-11-17):**
+  - Dodano opcję „Otwórz w nowej karcie” w menu kontekstowym PPM (`GM_openInTab`).
+- **v1.1.0 (2026-11-17):**
+  - Dodano ręczne oznaczanie filmów pod prawym przyciskiem myszy (Context Menu) oraz trwały zapis.
+- **v1.0.0 (2026-11-17):**
+  - Pierwsze wydanie: wykrywanie Watched, silnik CSS `:has()`, pływający interfejs UI oraz obserwator SPA.
