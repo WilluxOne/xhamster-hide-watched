@@ -3,7 +3,7 @@
 **Data utworzenia:** 2026-11-17  
 **Autor:** WilluxOne  
 **Środowisko:** Windows 11 x64, Node.js v24.20.0, Tampermonkey (Brave/Chromium/Firefox)  
-**Stan projektu:** Zakończony pomyślnie (Etap v1.4.0 – dodano przycisk przewijania do góry strony #xh-scroll-top-btn obok paska .xh-pill-bar)
+**Stan projektu:** Zakończony pomyślnie (Etap v1.5.0 – otwieranie klikniętych propozycji wideo i linków PPM w nowej karcie w tle + pełna optymalizacja silnika, cyklu życia i testów)
 
 ---
 
@@ -16,23 +16,22 @@ Skrypt identyfikuje pozycje oznaczone jako już obejrzane (**Watched**) oraz ofe
 ## 2. Architektura i Przepływ Danych
 
 1. **Storage Manager:**
-   - Dwuwarstwowy mechanizm trwałości konfiguracji: `GM_getValue` / `GM_setValue` z automatycznym fallbackiem na `localStorage`.
-   - Zapamiętywane stany: `enabled` (boolean), `mode` ('hide' | 'dim'), `minimized` (boolean), `hide_watched` (boolean), `hide_online` (boolean), `hide_paid` (boolean), `manual_watched` (string[]).
+   - Dwuwarstwowy mechanizm trwałości konfiguracji: `GM_getValue` / `GM_setValue` z automatycznym fallbackiem na `this.window.localStorage` (oraz walidacją tablicy przez `Storage.getArray`).
+   - Zapamiętywane stany: `enabled` (boolean), `mode` ('hide' | 'dim'), `hide_watched` (boolean), `hide_online` (boolean), `hide_paid` (boolean), `open_cards_bg` (boolean), `open_context_bg` (boolean), `manual_watched` (string[]), `manual_unwatched` (string[]).
 
-2. **Detekcja i Selektory DOM:**
-   - Identyfikacja kontenerów wideo i kamerek: `.thumb-list__item`, `.video-thumb`, `.cam-thumb`, `.live-cam-thumb`, `.model-thumb`, `[data-video-id]`, `[data-model-id]`, `[data-cam-id]`, `[data-role="video-thumb"]`, `[data-role="cam-thumb"]`, `[data-role="model-thumb"]`, `article[data-role="video-thumb"]`, `.thumb-item`.
-   - Wykrywanie wskaźników Watched (`data-xh-watched="true"`), Online (`data-xh-online="true"`) i Paid (`data-xh-paid="true"`):
-     - Atrybuty `data-role` (`video-watched`, `cam-online`, `online-badge`, `video-paid`, `paid`, `faphouse`), `data-is-online="true"`, `data-is-paid="true"`.
-     - Klasy BEM i badge (`thumb-image-container__watched`, `thumb-image-container__online`, `thumb-image-container__paid`, `online-badge`, `paid-badge`, `faphouse`), linki `faphouse.com`.
-     - Analiza tekstu badge'ów w kontenerze miniatury (`hasBadgeWithText` + `getBadgeText` ignorujące węzły `<svg>` i wykluczające kontenery tytułów `.video-thumb__info` / `.video-thumb__title` przed false-positive).
+2. **Detekcja i Selektory DOM (Zoptymalizowany Skaner):**
+   - Współdzielone stałe selektorów (`CARD_SELECTORS`, `TOP_CARD_SELECTOR`, `BADGE_TEXT_SELECTOR`, `INFO_EXCLUDE_SELECTOR`, `INTERACTIVE_EXCLUDE_SELECTOR`).
+   - Jednoprzebiegowa klasyfikacja `classifyCard(card)` łącząca szybkie dopasowania atrybutów/klas/linków z pojedynczym skanowaniem tekstów badge'ów oraz różnicową aktualizacją atrybutów/klas (`_syncCardAttribute`) bez zbędnego layout thrashingu.
+   - Obsługa odznaczania natywnych kart `Watched` poprzez `manualUnwatched` i atrybut `data-xh-unwatched="true"` wykluczony w regułach CSS `:not([data-xh-unwatched="true"])`.
 
 3. **Silnik Ukrywania CSS (Flicker-Free):**
-   - Wstrzyknięcie dedykowanego arkusza stylów wykorzystującego selektory `:has()`, co eliminuje opóźnienia i migotanie kafelków przed wykonaniem pętli JavaScript.
+   - Wstrzyknięcie dedykowanego arkusza stylów wykorzystującego selektory `:has()` z pełnym parytetem między trybami `hide` i `dim` (w tym `.cam-thumb` oraz `faphouse.com`).
    - Dynamiczne klasy na `<body>`: `xh-hide-watched-active`, `xh-filter-watched`, `xh-filter-online`, `xh-filter-paid`, `xh-mode-hide`, `xh-mode-dim`.
 
-4. **Dynamiczny Obserwator (MutationObserver & SPA Routing):**
-   - `MutationObserver` monitorujący zmiany struktury DOM z mechanizmem debouncingu (`100ms`).
-   - Przechwytywanie zdarzeń `popstate`, `hashchange` oraz nadpisanie `history.pushState` dla natychmiastowego skanowania przy przejściach wewnątrz aplikacji SPA.
+4. **Dynamiczny Obserwator, SPA Routing i Otwieranie w Tle:**
+   - Zoptymalizowany `MutationObserver` filtrujący węzły elementowe spoza widżetu UI z debouncingiem (`100ms`).
+   - Przechwytywanie `popstate`, `hashchange`, `history.pushState` oraz `history.replaceState` z pełnym odtwarzaniem i czyszczeniem wszystkich listenerów w `destroy()` (`_cleanupFns`).
+   - Przechwytywanie lewego kliknięcia na karcie (`initCardClickHandler` w fazie capture) otwierające wideo w nowej karcie w tle (`openInNewTab(url, true)`) z poszanowaniem klawiszy modyfikujących, przycisków akcji i linków do twórców/kanałów, oraz analogiczne otwieranie w tle z menu PPM (`openContextInBackground`).
 
 5. **Interfejs Użytkownika (Floating Widget UI):**
    - Dyskretny kontener `.xh-widget-row` (`display: flex; align-items: center; gap: 8px`) w prawym dolnym rogu (`bottom: 24px; right: 24px; z-index: 99999999`), mieszczący pasek `.xh-pill-bar` ze wskaźnikiem stanu (zielona/czerwona dioda) oraz licznikiem ukrytych pozycji.
@@ -79,6 +78,11 @@ Na Pulpicie utworzono skrót:
 
 ## 5. Historia Wersji i Zrealizowane Zadania
 
+- **v1.5.0 (2026-11-28):**
+  - Dodano opcję otwierania klikniętych propozycji wideo w nowej karcie w tle bez przechodzenia do niej (`initCardClickHandler` + `openCardsInBackground`, domyślnie włączona, przełącznik `#xh-toggle-cards-bg` oraz menu Tampermonkey).
+  - Dodano opcję otwierania w nowej karcie w tle dla akcji PPM „Otwórz w nowej karcie” (`openContextInBackground`, domyślnie włączona, przełącznik `#xh-toggle-context-bg` oraz menu Tampermonkey).
+  - Zoptymalizowano cały projekt i usunięto zidentyfikowane defekty z Fazy 1 Quality Playbook: jednoprzebiegowa klasyfikacja kart (`classifyCard`), różnicowe aktualizacje DOM (`_syncCardAttribute`), `Storage` powiązany z `this.window.localStorage` i walidacją `Storage.getArray`, pełna obsługa odznaczania natywnych kart `Watched` (`manualUnwatched` + `data-xh-unwatched`), deterministyczne sprzątanie w `destroy()` (`history.pushState`/`replaceState`, listenery `document`/`window`), bezpieczny fallback `window.open` bez `.blur()`, pełny parytet CSS trybu `dim` oraz zawężony target menu kontekstowego (bez przechwytywania zwykłych `<article>`).
+  - Dodano pakiet 7 testów w `tests/background_open.test.js` (łącznie 31/31 testów zaliczonych).
 - **v1.4.0 (2026-11-27):**
   - Dodano przycisk/ikonę przewijania na górę strony (`#xh-scroll-top-btn` / `.xh-scroll-top-btn`) z ikoną SVG strzałki w górę, umieszczony w kontenerze `.xh-widget-row` obok pływającego paska UI (`.xh-pill-bar`) w prawym dolnym rogu ekranu.
   - Zaimplementowano metodę `scrollToTop()` w `XHamsterWatchedHider` obsługującą płynne przewijanie na górę strony (`window.scrollTo({ top: 0, behavior: 'smooth' })`) oraz bezpieczny fallback (`scrollTo(0, 0)` i zerowanie `scrollTop`).

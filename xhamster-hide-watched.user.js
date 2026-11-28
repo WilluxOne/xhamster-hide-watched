@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         xHamster - Hide Watched, Online & Paid Videos
 // @namespace    https://github.com/WilluxOne/xhamster-hide-watched
-// @version      1.4.0
-// @description  Automatycznie ukrywa obejrzane filmy ('Watched'), kamerki ('Online') oraz płatne treści ('Paid') na xhamster.com i wszystkich podstronach. Zawiera menu kontekstowe pod prawym przyciskiem myszy (otwórz w nowej karcie, oznacz jako obejrzane), konfigurację filtrów w pływającym interfejsie i aktualizacje z GitHuba.
+// @version      1.5.0
+// @description  Automatycznie ukrywa obejrzane filmy ('Watched'), kamerki ('Online') oraz płatne treści ('Paid') na xhamster.com, otwiera propozycje wideo i linki PPM w nowej karcie w tle bez przechodzenia do niej, zawiera pływający panel ustawień i aktualizacje z GitHuba.
 // @author       WilluxOne
 // @match        *://*.xhamster.com/*
 // @match        *://xhamster.com/*
@@ -12,7 +12,6 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
-// @grant        GM_addStyle
 // @grant        GM_openInTab
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/WilluxOne/xhamster-hide-watched/main/xhamster-hide-watched.user.js
@@ -28,23 +27,96 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  // --- Storage Helper (Tampermonkey GM storage with localStorage fallback) ---
+  const CARD_SELECTORS = [
+    '.thumb-list__item',
+    '.video-thumb',
+    '.cam-thumb',
+    '.live-cam-thumb',
+    '.model-thumb',
+    '[data-video-id]',
+    '[data-model-id]',
+    '[data-cam-id]',
+    '[data-role="video-thumb"]',
+    '[data-role="cam-thumb"]',
+    '[data-role="model-thumb"]',
+    'article[data-role="video-thumb"]',
+    '.thumb-item'
+  ].join(', ');
+
+  const TOP_CARD_SELECTOR = [
+    '.thumb-list__item',
+    '.video-thumb',
+    '.cam-thumb',
+    '.live-cam-thumb',
+    '.model-thumb',
+    '[data-video-id]',
+    '[data-model-id]',
+    '[data-cam-id]',
+    '.thumb-item'
+  ].join(', ');
+
+  const BADGE_TEXT_SELECTOR = [
+    '.thumb-image-container div',
+    '.thumb-image-container span',
+    '.thumb-image-container a',
+    '[class*="thumb-image"] div',
+    '[class*="thumb-image"] span',
+    '.video-thumb__badge',
+    '.cam-thumb__badge',
+    '[class*="badge"]',
+    '[class*="status"]'
+  ].join(', ');
+
+  const INFO_EXCLUDE_SELECTOR = '.video-thumb__info, .video-thumb__title, .cam-thumb__info, .cam-thumb__title';
+  const INTERACTIVE_EXCLUDE_SELECTOR = [
+    'button',
+    'input',
+    'select',
+    'textarea',
+    '[role="button"]',
+    '[data-role*="action"]',
+    '[data-role*="favorite"]',
+    '[data-role*="playlist"]',
+    '[data-role*="watch-later"]',
+    '[data-role*="info"]',
+    '.video-thumb__actions',
+    '.thumb-image-container__action'
+  ].join(', ');
+
+  const NON_VIDEO_LINK_RE = /\/(?:channels|creators|users|pornstars|categories|tags|search)(?:\/|\?|$)/i;
+  const VIDEO_OR_CAM_LINK_RE = /\/(?:videos|cams)\//i;
+
+  // --- Storage Helper (Tampermonkey GM storage with window-scoped localStorage fallback) ---
   const Storage = {
-    get(key, defaultValue) {
+    _resolveLocalStorage(targetWindow) {
+      try {
+        if (targetWindow && targetWindow.localStorage) {
+          return targetWindow.localStorage;
+        }
+      } catch (e) {}
+      try {
+        if (typeof localStorage !== 'undefined') {
+          return localStorage;
+        }
+      } catch (e) {}
+      return null;
+    },
+    get(key, defaultValue, targetWindow = null) {
       try {
         if (typeof GM_getValue === 'function') {
           return GM_getValue(key, defaultValue);
         }
       } catch (e) {}
       try {
-        if (typeof localStorage !== 'undefined') {
-          const val = localStorage.getItem(`xh_hider_${key}`);
+        const ls = this._resolveLocalStorage(targetWindow);
+        if (ls) {
+          const val = ls.getItem(`xh_hider_${key}`);
           return val !== null ? JSON.parse(val) : defaultValue;
         }
       } catch (e) {}
       return defaultValue;
     },
-    set(key, value) {
+    set(key, value, targetWindow = null) {
       try {
         if (typeof GM_setValue === 'function') {
           GM_setValue(key, value);
@@ -52,10 +124,15 @@
         }
       } catch (e) {}
       try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(`xh_hider_${key}`, JSON.stringify(value));
+        const ls = this._resolveLocalStorage(targetWindow);
+        if (ls) {
+          ls.setItem(`xh_hider_${key}`, JSON.stringify(value));
         }
       } catch (e) {}
+    },
+    getArray(key, targetWindow = null) {
+      const val = this.get(key, [], targetWindow);
+      return Array.isArray(val) ? val : [];
     }
   };
 
@@ -65,13 +142,15 @@
       this.document = options.document || (this.window ? this.window.document : null);
       this.autoStart = options.autoStart !== false;
 
-      this.enabled = Storage.get('enabled', true);
-      this.mode = Storage.get('mode', 'hide'); // 'hide' (display:none) lub 'dim' (grayscale+opacity)
-      this.minimized = Storage.get('minimized', false);
-      this.hideWatched = Storage.get('hide_watched', true);
-      this.hideOnline = Storage.get('hide_online', true);
-      this.hidePaid = Storage.get('hide_paid', true);
-      this.manualWatched = new Set(Storage.get('manual_watched', []));
+      this.enabled = Boolean(Storage.get('enabled', true, this.window));
+      this.mode = Storage.get('mode', 'hide', this.window) === 'dim' ? 'dim' : 'hide';
+      this.hideWatched = Boolean(Storage.get('hide_watched', true, this.window));
+      this.hideOnline = Boolean(Storage.get('hide_online', true, this.window));
+      this.hidePaid = Boolean(Storage.get('hide_paid', true, this.window));
+      this.openCardsInBackground = Boolean(Storage.get('open_cards_bg', true, this.window));
+      this.openContextInBackground = Boolean(Storage.get('open_context_bg', true, this.window));
+      this.manualWatched = new Set(Storage.getArray('manual_watched', this.window));
+      this.manualUnwatched = new Set(Storage.getArray('manual_unwatched', this.window));
 
       this.stats = {
         totalVideos: 0,
@@ -84,9 +163,11 @@
 
       this.observer = null;
       this.scanDebounceTimer = null;
+      this.urlChangeTimer = null;
       this.widgetElement = null;
       this.contextMenuElement = null;
       this.activeContextCard = null;
+      this._cleanupFns = [];
 
       if (this.autoStart && this.document) {
         this.init();
@@ -99,13 +180,15 @@
       this.scan();
       this.initObserver();
       this.initHistoryHooks();
+      this.initCardClickHandler();
       this.renderWidget();
       this.initContextMenu();
       this.registerTampermonkeyMenu();
     }
 
-    saveManualWatched() {
-      Storage.set('manual_watched', Array.from(this.manualWatched));
+    saveManualLists() {
+      Storage.set('manual_watched', Array.from(this.manualWatched), this.window);
+      Storage.set('manual_unwatched', Array.from(this.manualUnwatched), this.window);
     }
 
     getVideoIdentifier(card) {
@@ -129,7 +212,7 @@
 
       // 1. Jeśli sama karta to element <a>
       if (card.tagName === 'A' && (card.href || card.getAttribute('href'))) {
-        return this.normalizeUrl(card.href || card.getAttribute('href'));
+        return this.normalizeUrl(card.getAttribute('href') || card.href);
       }
 
       // 2. Wyszukanie linku wewnątrz karty
@@ -148,11 +231,15 @@
         }
       }
 
-      // 3. Fallback: konstrukcja URL z atrybutu data-video-id
-      const id = card.getAttribute('data-video-id');
-      if (id) {
-        const origin = (this.window && this.window.location && this.window.location.origin) ? this.window.location.origin : 'https://xhamster.com';
-        return `${origin}/videos/${id}`;
+      // 3. Fallback: konstrukcja URL z atrybutów ID
+      const origin = (this.window && this.window.location && this.window.location.origin) ? this.window.location.origin : 'https://xhamster.com';
+      const videoId = card.getAttribute('data-video-id');
+      if (videoId) {
+        return `${origin}/videos/${videoId}`;
+      }
+      const camId = card.getAttribute('data-model-id') || card.getAttribute('data-cam-id');
+      if (camId) {
+        return `${origin}/cams/${camId}`;
       }
 
       return '';
@@ -160,20 +247,28 @@
 
     normalizeUrl(rawHref) {
       if (!rawHref) return '';
-      if (rawHref.startsWith('http://') || rawHref.startsWith('https://')) {
-        return rawHref;
+      const trimmed = String(rawHref).trim();
+      if (!trimmed || trimmed.startsWith('#') || /^javascript:/i.test(trimmed)) {
+        return '';
+      }
+      if (/^https?:\/\//i.test(trimmed)) {
+        return trimmed;
       }
       const origin = (this.window && this.window.location && this.window.location.origin) ? this.window.location.origin : 'https://xhamster.com';
-      if (rawHref.startsWith('/')) {
-        return origin + rawHref;
+      if (trimmed.startsWith('//')) {
+        const proto = (this.window && this.window.location && this.window.location.protocol) ? this.window.location.protocol : 'https:';
+        return `${proto}${trimmed}`;
       }
-      return `${origin}/${rawHref}`;
+      if (trimmed.startsWith('/')) {
+        return origin + trimmed;
+      }
+      return `${origin}/${trimmed}`;
     }
 
     openInNewTab(url, inBackground = false) {
-      if (!url) return;
+      if (!url || !/^https?:\/\//i.test(url)) return;
 
-      // 1. Priorytet: GM_openInTab z Tampermonkey (bypasuje blokady wyskakujących okienek)
+      // 1. Priorytet: GM_openInTab z Tampermonkey (pewne otwieranie w tle lub na pierwszym planie bez blokad popup)
       try {
         if (typeof GM_openInTab === 'function') {
           GM_openInTab(url, { active: !inBackground, insert: true, setParent: true });
@@ -181,14 +276,14 @@
         }
       } catch (e) {}
 
-      // 2. Standardowy window.open
-      if (this.window) {
+      // 2. Standardowy window.open z bezpiecznym wywołaniem blur/focus
+      if (this.window && typeof this.window.open === 'function') {
         try {
           const win = this.window.open(url, '_blank', 'noopener,noreferrer');
           if (win) {
             if (inBackground) {
-              win.blur();
-              this.window.focus();
+              if (typeof win.blur === 'function') win.blur();
+              if (typeof this.window.focus === 'function') this.window.focus();
             }
             return;
           }
@@ -216,13 +311,13 @@
 
       const css = `
         /* --- Style ukrywania kart Watched, Online i Paid na xHamster --- */
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-xh-watched="true"],
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .thumb-list__item:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .thumb-list__item:has(.thumb-image-container__watched),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .video-thumb:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .video-thumb:has(.thumb-image-container__watched),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-video-id]:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-video-id]:has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-xh-watched="true"]:not([data-xh-unwatched="true"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .thumb-list__item:not([data-xh-unwatched="true"]):has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .thumb-list__item:not([data-xh-unwatched="true"]):has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .video-thumb:not([data-xh-unwatched="true"]):has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide .video-thumb:not([data-xh-unwatched="true"]):has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-video-id]:not([data-xh-unwatched="true"]):has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-hide [data-video-id]:not([data-xh-unwatched="true"]):has(.thumb-image-container__watched),
         body.xh-hide-watched-active.xh-filter-online.xh-mode-hide [data-xh-online="true"],
         body.xh-hide-watched-active.xh-filter-online.xh-mode-hide .thumb-list__item:has([data-role="cam-online"]),
         body.xh-hide-watched-active.xh-filter-online.xh-mode-hide .thumb-list__item:has(.thumb-image-container__online),
@@ -239,26 +334,33 @@
           display: none !important;
         }
 
-        /* --- Tryb półprzezroczysty (Dim) --- */
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"],
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .thumb-list__item:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .thumb-list__item:has(.thumb-image-container__watched),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .video-thumb:has([data-role="video-watched"]),
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-video-id]:has([data-role="video-watched"]),
+        /* --- Tryb półprzezroczysty (Dim) z pełnym parytetem selektorów --- */
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"]:not([data-xh-unwatched="true"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .thumb-list__item:not([data-xh-unwatched="true"]):has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .thumb-list__item:not([data-xh-unwatched="true"]):has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .video-thumb:not([data-xh-unwatched="true"]):has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim .video-thumb:not([data-xh-unwatched="true"]):has(.thumb-image-container__watched),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-video-id]:not([data-xh-unwatched="true"]):has([data-role="video-watched"]),
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-video-id]:not([data-xh-unwatched="true"]):has(.thumb-image-container__watched),
         body.xh-hide-watched-active.xh-filter-online.xh-mode-dim [data-xh-online="true"],
         body.xh-hide-watched-active.xh-filter-online.xh-mode-dim .thumb-list__item:has([data-role="cam-online"]),
         body.xh-hide-watched-active.xh-filter-online.xh-mode-dim .thumb-list__item:has(.thumb-image-container__online),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-dim .cam-thumb:has([data-role="cam-online"]),
+        body.xh-hide-watched-active.xh-filter-online.xh-mode-dim .cam-thumb:has(.thumb-image-container__online),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-xh-paid="true"],
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has([data-role="video-paid"]),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has(.thumb-image-container__paid),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .video-thumb:has([data-role="video-paid"]),
-        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-video-id]:has([data-role="video-paid"]) {
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .video-thumb:has(.thumb-image-container__paid),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-video-id]:has([data-role="video-paid"]),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-video-id]:has(.thumb-image-container__paid),
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has(a[href*="faphouse.com"]) {
           opacity: 0.18 !important;
           filter: grayscale(100%) !important;
           transform: scale(0.97) !important;
           transition: opacity 0.2s ease, filter 0.2s ease !important;
         }
-        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"]:hover,
+        body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"]:not([data-xh-unwatched="true"]):hover,
         body.xh-hide-watched-active.xh-filter-online.xh-mode-dim [data-xh-online="true"]:hover,
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-xh-paid="true"]:hover {
           opacity: 0.85 !important;
@@ -384,7 +486,9 @@
           position: absolute;
           bottom: 48px;
           right: 0;
-          width: 290px;
+          width: 310px;
+          max-height: 80vh;
+          overflow-y: auto;
           background: #181818;
           border: 1px solid #333;
           border-radius: 12px;
@@ -423,6 +527,7 @@
           display: flex;
           justify-content: space-between;
           align-items: center;
+          gap: 8px;
         }
         .xh-section-divider {
           height: 1px;
@@ -437,6 +542,7 @@
         .xh-switch {
           position: relative;
           display: inline-block;
+          flex-shrink: 0;
           width: 36px;
           height: 20px;
         }
@@ -522,7 +628,7 @@
           border-radius: 10px;
           box-shadow: 0 12px 36px rgba(0, 0, 0, 0.8);
           padding: 6px 0;
-          min-width: 220px;
+          min-width: 230px;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 13px;
           user-select: none;
@@ -578,72 +684,74 @@
 
     setEnabled(value) {
       this.enabled = !!value;
-      Storage.set('enabled', this.enabled);
+      Storage.set('enabled', this.enabled, this.window);
       this.applyClasses();
       this.updateWidgetUI();
     }
 
     setHideWatched(value) {
       this.hideWatched = !!value;
-      Storage.set('hide_watched', this.hideWatched);
+      Storage.set('hide_watched', this.hideWatched, this.window);
       this.applyClasses();
       this.scan();
     }
 
     setHideOnline(value) {
       this.hideOnline = !!value;
-      Storage.set('hide_online', this.hideOnline);
+      Storage.set('hide_online', this.hideOnline, this.window);
       this.applyClasses();
       this.scan();
     }
 
     setHidePaid(value) {
       this.hidePaid = !!value;
-      Storage.set('hide_paid', this.hidePaid);
+      Storage.set('hide_paid', this.hidePaid, this.window);
       this.applyClasses();
       this.scan();
     }
 
+    setOpenCardsInBackground(value) {
+      this.openCardsInBackground = !!value;
+      Storage.set('open_cards_bg', this.openCardsInBackground, this.window);
+      this.updateWidgetUI();
+    }
+
+    setOpenContextInBackground(value) {
+      this.openContextInBackground = !!value;
+      Storage.set('open_context_bg', this.openContextInBackground, this.window);
+      this.updateWidgetUI();
+    }
+
     setMode(newMode) {
       this.mode = newMode === 'dim' ? 'dim' : 'hide';
-      Storage.set('mode', this.mode);
+      Storage.set('mode', this.mode, this.window);
       this.applyClasses();
       this.updateWidgetUI();
     }
 
-    // --- DOM Scanner: Identyfikacja kart Watched, Online i Paid oraz tagowanie węzłów ---
+    _syncCardAttribute(card, attrName, className, active) {
+      const hasAttr = card.hasAttribute(attrName);
+      const hasClass = card.classList.contains(className);
+      if (active) {
+        if (!hasAttr) card.setAttribute(attrName, 'true');
+        if (!hasClass) card.classList.add(className);
+      } else {
+        if (hasAttr) card.removeAttribute(attrName);
+        if (hasClass) card.classList.remove(className);
+      }
+    }
+
+    // --- DOM Scanner: Jednoprzebiegowa identyfikacja kart Watched, Online i Paid ---
     scan() {
       if (!this.document) return this.stats;
 
-      const cardSelectors = [
-        '.thumb-list__item',
-        '.video-thumb',
-        '.cam-thumb',
-        '.live-cam-thumb',
-        '.model-thumb',
-        '[data-video-id]',
-        '[data-model-id]',
-        '[data-cam-id]',
-        '[data-role="video-thumb"]',
-        '[data-role="cam-thumb"]',
-        '[data-role="model-thumb"]',
-        'article[data-role="video-thumb"]',
-        '.thumb-item'
-      ].join(', ');
-
-      const allCards = Array.from(this.document.querySelectorAll(cardSelectors));
+      const allCards = this.document.querySelectorAll(CARD_SELECTORS);
       const uniqueCards = new Set();
-      allCards.forEach(el => {
-        const topCard = el.closest('.thumb-list__item') ||
-                        el.closest('.video-thumb') ||
-                        el.closest('.cam-thumb') ||
-                        el.closest('.model-thumb') ||
-                        el.closest('[data-video-id]') ||
-                        el.closest('[data-model-id]') ||
-                        el.closest('[data-cam-id]') ||
-                        el;
+      for (let i = 0; i < allCards.length; i++) {
+        const el = allCards[i];
+        const topCard = el.closest(TOP_CARD_SELECTOR) || el;
         uniqueCards.add(topCard);
-      });
+      }
 
       let watched = 0;
       let online = 0;
@@ -653,36 +761,21 @@
 
       uniqueCards.forEach(card => {
         total++;
-        const isWatched = this.isWatchedCard(card);
-        const isOnline = this.isOnlineCard(card);
-        const isPaid = this.isPaidCard(card);
+        const { isWatched, isOnline, isPaid, isExplicitlyUnwatched } = this.classifyCard(card);
 
-        if (isWatched) {
-          card.setAttribute('data-xh-watched', 'true');
-          card.classList.add('xh-watched-item');
-          watched++;
-        } else {
-          card.removeAttribute('data-xh-watched');
-          card.classList.remove('xh-watched-item');
+        this._syncCardAttribute(card, 'data-xh-watched', 'xh-watched-item', isWatched);
+        this._syncCardAttribute(card, 'data-xh-online', 'xh-online-item', isOnline);
+        this._syncCardAttribute(card, 'data-xh-paid', 'xh-paid-item', isPaid);
+
+        if (isExplicitlyUnwatched) {
+          if (!card.hasAttribute('data-xh-unwatched')) card.setAttribute('data-xh-unwatched', 'true');
+        } else if (card.hasAttribute('data-xh-unwatched')) {
+          card.removeAttribute('data-xh-unwatched');
         }
 
-        if (isOnline) {
-          card.setAttribute('data-xh-online', 'true');
-          card.classList.add('xh-online-item');
-          online++;
-        } else {
-          card.removeAttribute('data-xh-online');
-          card.classList.remove('xh-online-item');
-        }
-
-        if (isPaid) {
-          card.setAttribute('data-xh-paid', 'true');
-          card.classList.add('xh-paid-item');
-          paid++;
-        } else {
-          card.removeAttribute('data-xh-paid');
-          card.classList.remove('xh-paid-item');
-        }
+        if (isWatched) watched++;
+        if (isOnline) online++;
+        if (isPaid) paid++;
 
         if ((this.hideWatched && isWatched) || (this.hideOnline && isOnline) || (this.hidePaid && isPaid)) {
           hidden++;
@@ -720,106 +813,102 @@
       return text.replace(/\s+/g, ' ').trim().toLowerCase();
     }
 
-    hasBadgeWithText(card, acceptedTexts) {
-      if (!card) return false;
-      const badgeSelectors = [
-        '.thumb-image-container div',
-        '.thumb-image-container span',
-        '.thumb-image-container a',
-        '[class*="thumb-image"] div',
-        '[class*="thumb-image"] span',
-        '.video-thumb__badge',
-        '.cam-thumb__badge',
-        '[class*="badge"]',
-        '[class*="status"]'
-      ].join(', ');
-
-      const badges = card.querySelectorAll(badgeSelectors);
+    getCardBadgeTexts(card) {
+      if (!card) return new Set();
+      const texts = new Set();
+      const badges = card.querySelectorAll(BADGE_TEXT_SELECTOR);
       for (let i = 0; i < badges.length; i++) {
         const el = badges[i];
-        // Wykluczamy kontenery tytułów i opisów pod miniaturą (ochrona przed false-positive)
-        if (el.closest('.video-thumb__info, .video-thumb__title, .cam-thumb__info, .cam-thumb__title')) {
+        if (el.closest(INFO_EXCLUDE_SELECTOR)) {
           continue;
         }
         const txt = this.getBadgeText(el);
-        if (acceptedTexts.includes(txt)) {
-          return true;
-        }
+        if (txt) texts.add(txt);
+      }
+      return texts;
+    }
+
+    hasBadgeWithText(card, acceptedTexts) {
+      if (!card) return false;
+      const texts = this.getCardBadgeTexts(card);
+      for (let i = 0; i < acceptedTexts.length; i++) {
+        if (texts.has(acceptedTexts[i])) return true;
       }
       return false;
     }
 
+    _matchesWatchedDom(card) {
+      return Boolean(
+        card.querySelector('[data-role="video-watched"], .thumb-image-container__watched, [class*="thumb-image-container__watched"], [class*="video-watched"], .video-thumb__watched')
+      );
+    }
+
+    _matchesOnlineDom(card) {
+      return Boolean(
+        card.getAttribute('data-is-online') === 'true' ||
+        card.querySelector('[data-role="cam-online"], [data-role="online-badge"], [data-role="live-badge"], [data-role="model-online"], [data-is-online="true"], .thumb-image-container__online, [class*="thumb-image-container__online"], .cam-thumb__online, .online-badge, .badge-online, .badge--online, [class*="__online"]')
+      );
+    }
+
+    _matchesPaidDom(card) {
+      return Boolean(
+        card.getAttribute('data-is-paid') === 'true' ||
+        card.matches('.video-thumb--type-faphouse, .video-thumb--paid, [data-role="faphouse-thumb"]') ||
+        card.querySelector('[data-role="video-paid"], [data-role="paid"], [data-role="paid-badge"], [data-role="faphouse"], [data-is-paid="true"], .thumb-image-container__paid, [class*="thumb-image-container__paid"], .video-thumb__paid, .paid-badge, .badge-paid, .badge--paid, [class*="__paid"], [class*="faphouse"], a[href*="faphouse.com"], a[href*="//faphouse."]')
+      );
+    }
+
+    classifyCard(card) {
+      if (!card) {
+        return { isWatched: false, isOnline: false, isPaid: false, isExplicitlyUnwatched: false };
+      }
+
+      const id = this.getVideoIdentifier(card);
+      const isExplicitlyUnwatched = Boolean(id && this.manualUnwatched.has(id));
+
+      let isWatched = false;
+      if (!isExplicitlyUnwatched) {
+        isWatched = Boolean((id && this.manualWatched.has(id)) || this._matchesWatchedDom(card));
+      }
+
+      let isOnline = this._matchesOnlineDom(card);
+      let isPaid = this._matchesPaidDom(card);
+
+      // Pojedyncze skanowanie tekstów badge'ów tylko wtedy, gdy co najmniej jedna kategoria jeszcze nie dopasowana
+      if ((!isWatched && !isExplicitlyUnwatched) || !isOnline || !isPaid) {
+        const badgeTexts = this.getCardBadgeTexts(card);
+        if (!isWatched && !isExplicitlyUnwatched && (badgeTexts.has('watched') || badgeTexts.has('obejrzane'))) {
+          isWatched = true;
+        }
+        if (!isOnline && badgeTexts.has('online')) {
+          isOnline = true;
+        }
+        if (!isPaid && (badgeTexts.has('paid') || badgeTexts.has('płatne') || badgeTexts.has('płatny'))) {
+          isPaid = true;
+        }
+      }
+
+      return { isWatched, isOnline, isPaid, isExplicitlyUnwatched };
+    }
+
     isWatchedCard(card) {
       if (!card) return false;
-
-      // 0. Sprawdzenie ręcznie oznaczonej listy użytkownika
       const id = this.getVideoIdentifier(card);
-      if (id && this.manualWatched.has(id)) {
-        return true;
-      }
-
-      // 1. Sprawdzenie atrybutu data-role="video-watched"
-      if (card.querySelector('[data-role="video-watched"]')) {
-        return true;
-      }
-
-      // 2. Sprawdzenie klasy thumb-image-container__watched
-      if (card.querySelector('.thumb-image-container__watched, [class*="thumb-image-container__watched"]')) {
-        return true;
-      }
-
-      // 3. Sprawdzenie innych klas z watched
-      if (card.querySelector('[class*="video-watched"], .video-thumb__watched')) {
-        return true;
-      }
-
-      // 4. Badanie etykiet tekstowych (np. "Watched", "Obejrzane") w badge'ach
+      if (id && this.manualUnwatched.has(id)) return false;
+      if (id && this.manualWatched.has(id)) return true;
+      if (this._matchesWatchedDom(card)) return true;
       return this.hasBadgeWithText(card, ['watched', 'obejrzane']);
     }
 
     isOnlineCard(card) {
       if (!card) return false;
-
-      // 1. Atrybuty data wskazujące status Online
-      if (card.getAttribute('data-is-online') === 'true' ||
-          card.querySelector('[data-role="cam-online"], [data-role="online-badge"], [data-role="live-badge"], [data-role="model-online"], [data-is-online="true"]')) {
-        return true;
-      }
-
-      // 2. Klasy BEM / badge'y Online
-      if (card.querySelector('.thumb-image-container__online, [class*="thumb-image-container__online"], .cam-thumb__online, .online-badge, .badge-online, .badge--online, [class*="__online"]')) {
-        return true;
-      }
-
-      // 3. Etykieta tekstowa "Online" wewnątrz kontenera miniatury (ignoruje <svg>)
+      if (this._matchesOnlineDom(card)) return true;
       return this.hasBadgeWithText(card, ['online']);
     }
 
     isPaidCard(card) {
       if (!card) return false;
-
-      // 1. Atrybuty i klasy na samej karcie
-      if (card.getAttribute('data-is-paid') === 'true' ||
-          card.matches('.video-thumb--type-faphouse, .video-thumb--paid, [data-role="faphouse-thumb"]')) {
-        return true;
-      }
-
-      // 2. Atrybuty data wewnątrz karty
-      if (card.querySelector('[data-role="video-paid"], [data-role="paid"], [data-role="paid-badge"], [data-role="faphouse"], [data-is-paid="true"]')) {
-        return true;
-      }
-
-      // 3. Klasy BEM / badge'y Paid i Faphouse
-      if (card.querySelector('.thumb-image-container__paid, [class*="thumb-image-container__paid"], .video-thumb__paid, .paid-badge, .badge-paid, .badge--paid, [class*="__paid"], [class*="faphouse"]')) {
-        return true;
-      }
-
-      // 4. Bezpośredni link do platformy płatnej Faphouse
-      if (card.querySelector('a[href*="faphouse.com"], a[href*="//faphouse."]')) {
-        return true;
-      }
-
-      // 5. Etykieta tekstowa "Paid" / "Płatne" / "Płatny" wewnątrz badge'a
+      if (this._matchesPaidDom(card)) return true;
       return this.hasBadgeWithText(card, ['paid', 'płatne', 'płatny']);
     }
 
@@ -827,10 +916,12 @@
       if (!card) return;
       const id = this.getVideoIdentifier(card);
       if (id) {
+        this.manualUnwatched.delete(id);
         this.manualWatched.add(id);
-        this.saveManualWatched();
+        this.saveManualLists();
       }
 
+      card.removeAttribute('data-xh-unwatched');
       card.setAttribute('data-xh-watched', 'true');
       card.setAttribute('data-xh-manual-watched', 'true');
       card.classList.add('xh-watched-item');
@@ -853,7 +944,6 @@
       const id = this.getVideoIdentifier(card);
       if (id) {
         this.manualWatched.delete(id);
-        this.saveManualWatched();
       }
 
       card.removeAttribute('data-xh-watched');
@@ -863,6 +953,19 @@
       const manualBadge = card.querySelector('.xh-manual-badge');
       if (manualBadge) {
         manualBadge.remove();
+      }
+
+      // Jeśli na karcie pozostał natywny znacznik serwisu, zapamiętujemy wykluczenie
+      if (id && (this._matchesWatchedDom(card) || this.hasBadgeWithText(card, ['watched', 'obejrzane']))) {
+        this.manualUnwatched.add(id);
+        card.setAttribute('data-xh-unwatched', 'true');
+      } else if (id) {
+        this.manualUnwatched.delete(id);
+        card.removeAttribute('data-xh-unwatched');
+      }
+
+      if (id) {
+        this.saveManualLists();
       }
 
       this.scan();
@@ -886,18 +989,27 @@
       if (!this.document || !this.window || typeof this.window.MutationObserver === 'undefined') return;
 
       this.observer = new this.window.MutationObserver((mutations) => {
-        let hasNewNodes = false;
+        let hasRelevantAdditions = false;
         for (let i = 0; i < mutations.length; i++) {
-          if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
-            const target = mutations[i].target;
-            if (target && (target.id === 'xh-hider-widget' || target.id === 'xh-context-menu')) continue;
+          const added = mutations[i].addedNodes;
+          if (!added || added.length === 0) continue;
 
-            hasNewNodes = true;
-            break;
+          const target = mutations[i].target;
+          if (target && (target.id === 'xh-hider-widget' || target.id === 'xh-context-menu' || (target.closest && target.closest('#xh-hider-widget, #xh-context-menu')))) {
+            continue;
           }
+
+          for (let j = 0; j < added.length; j++) {
+            const node = added[j];
+            if (node.nodeType === 1 && node.id !== 'xh-hider-widget' && node.id !== 'xh-context-menu' && !node.classList.contains('xh-manual-badge')) {
+              hasRelevantAdditions = true;
+              break;
+            }
+          }
+          if (hasRelevantAdditions) break;
         }
 
-        if (hasNewNodes) {
+        if (hasRelevantAdditions) {
           this.scheduleScan();
         }
       });
@@ -913,31 +1025,99 @@
         clearTimeout(this.scanDebounceTimer);
       }
       this.scanDebounceTimer = setTimeout(() => {
+        this.scanDebounceTimer = null;
         this.scan();
       }, 100);
     }
 
-    // --- Obsługa przejść SPA (pushState, popstate) ---
+    // --- Obsługa przejść SPA (pushState, replaceState, popstate, hashchange) ---
     initHistoryHooks() {
       if (!this.window) return;
 
       const triggerUrlChange = () => {
-        setTimeout(() => this.scan(), 300);
+        if (this.urlChangeTimer) clearTimeout(this.urlChangeTimer);
+        this.urlChangeTimer = setTimeout(() => {
+          this.urlChangeTimer = null;
+          this.scan();
+        }, 300);
       };
 
       this.window.addEventListener('popstate', triggerUrlChange);
       this.window.addEventListener('hashchange', triggerUrlChange);
+      this._cleanupFns.push(() => {
+        this.window.removeEventListener('popstate', triggerUrlChange);
+        this.window.removeEventListener('hashchange', triggerUrlChange);
+      });
 
       if (this.window.history) {
-        const origPush = this.window.history.pushState;
+        const history = this.window.history;
+        const origPush = history.pushState;
+        const origReplace = history.replaceState;
+
         if (origPush) {
-          const self = this;
-          this.window.history.pushState = function () {
-            origPush.apply(this, arguments);
+          history.pushState = function () {
+            const res = origPush.apply(this, arguments);
             triggerUrlChange();
+            return res;
           };
         }
+        if (origReplace) {
+          history.replaceState = function () {
+            const res = origReplace.apply(this, arguments);
+            triggerUrlChange();
+            return res;
+          };
+        }
+
+        this._cleanupFns.push(() => {
+          if (origPush) history.pushState = origPush;
+          if (origReplace) history.replaceState = origReplace;
+        });
       }
+    }
+
+    // --- Opcja 1: Otwieranie klikniętej propozycji wideo w nowej karcie w tle ---
+    initCardClickHandler() {
+      if (!this.document) return;
+
+      const onCardClick = (e) => {
+        if (!this.openCardsInBackground) return;
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        if (target.closest('#xh-hider-widget, #xh-context-menu')) return;
+        if (target.closest(INTERACTIVE_EXCLUDE_SELECTOR)) return;
+
+        const card = target.closest(CARD_SELECTORS);
+        if (!card) return;
+
+        const clickedLink = target.closest('a[href]');
+        let targetUrl = '';
+        if (clickedLink) {
+          const rawHref = clickedLink.getAttribute('href') || clickedLink.href || '';
+          if (NON_VIDEO_LINK_RE.test(rawHref) && !VIDEO_OR_CAM_LINK_RE.test(rawHref)) {
+            return;
+          }
+          targetUrl = this.normalizeUrl(rawHref);
+        } else {
+          targetUrl = this.getVideoUrl(card);
+        }
+
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+        this.openInNewTab(targetUrl, true);
+      };
+
+      this.document.addEventListener('click', onCardClick, true);
+      this._cleanupFns.push(() => {
+        this.document.removeEventListener('click', onCardClick, true);
+      });
     }
 
     // --- Obsługa Menu Kontekstowego Prawego Przycisku Myszy ---
@@ -952,15 +1132,20 @@
       }
       this.contextMenuElement = menu;
 
-      // Globalne przechwytywanie zdarzenia prawego kliku (contextmenu)
-      this.document.addEventListener('contextmenu', (e) => {
+      const onContextMenu = (e) => {
         // Shift + Prawy klik zachowuje standardowe menu przeglądarki
         if (e.shiftKey) {
           this.hideContextMenu();
           return;
         }
 
-        const card = e.target.closest('.thumb-list__item, .video-thumb, .cam-thumb, .live-cam-thumb, .model-thumb, [data-video-id], [data-model-id], [data-cam-id], [data-role="video-thumb"], [data-role="cam-thumb"], article');
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') {
+          this.hideContextMenu();
+          return;
+        }
+
+        const card = target.closest(CARD_SELECTORS);
         if (!card) {
           this.hideContextMenu();
           return;
@@ -968,18 +1153,30 @@
 
         e.preventDefault();
         this.showContextMenu(card, e.clientX, e.clientY);
-      });
+      };
 
-      // Zamknięcie menu po kliknięciu poza obszarem
-      this.document.addEventListener('click', (e) => {
+      const onDocumentClick = (e) => {
         if (!menu.contains(e.target)) {
           this.hideContextMenu();
         }
+      };
+
+      const onHide = () => this.hideContextMenu();
+
+      this.document.addEventListener('contextmenu', onContextMenu);
+      this.document.addEventListener('click', onDocumentClick);
+      this._cleanupFns.push(() => {
+        this.document.removeEventListener('contextmenu', onContextMenu);
+        this.document.removeEventListener('click', onDocumentClick);
       });
 
       if (this.window) {
-        this.window.addEventListener('scroll', () => this.hideContextMenu(), { passive: true });
-        this.window.addEventListener('resize', () => this.hideContextMenu(), { passive: true });
+        this.window.addEventListener('scroll', onHide, { passive: true });
+        this.window.addEventListener('resize', onHide, { passive: true });
+        this._cleanupFns.push(() => {
+          this.window.removeEventListener('scroll', onHide);
+          this.window.removeEventListener('resize', onHide);
+        });
       }
     }
 
@@ -989,12 +1186,13 @@
       this.activeContextCard = card;
       const isWatched = this.isWatchedCard(card);
       const videoUrl = this.getVideoUrl(card);
+      const openLabel = this.openContextInBackground ? 'Otwórz w nowej karcie (w tle)' : 'Otwórz w nowej karcie';
 
       // Skonstruuj menu: "Otwórz w nowej karcie" ZAWSZE na pierwszym miejscu
       this.contextMenuElement.innerHTML = `
         <div class="xh-cm-item" id="xh-cm-open-tab" title="Otwiera wideo w nowej karcie przeglądarki">
           <span class="xh-cm-icon">🔗</span>
-          <span><strong>Otwórz w nowej karcie</strong></span>
+          <span><strong>${openLabel}</strong></span>
         </div>
         <div class="xh-cm-item" id="xh-cm-toggle-watched" title="Ukrywa lub przywraca widoczność tego filmu">
           <span class="xh-cm-icon">${isWatched ? '↩️' : '👁️'}</span>
@@ -1010,8 +1208,8 @@
       `;
 
       // Inteligentne pozycjonowanie w granicach okna
-      const menuWidth = 230;
-      const menuHeight = 130;
+      const menuWidth = 240;
+      const menuHeight = videoUrl ? 136 : 92;
       const winWidth = this.window ? this.window.innerWidth : 1200;
       const winHeight = this.window ? this.window.innerHeight : 800;
 
@@ -1024,14 +1222,13 @@
       this.contextMenuElement.style.top = `${posY}px`;
       this.contextMenuElement.classList.add('active');
 
-      // Obsługa kliknięć
       const openTabOption = this.contextMenuElement.querySelector('#xh-cm-open-tab');
       if (openTabOption) {
         openTabOption.addEventListener('click', (e) => {
           e.stopPropagation();
           const targetUrl = this.getVideoUrl(this.activeContextCard) || videoUrl;
           if (targetUrl) {
-            this.openInNewTab(targetUrl, false);
+            this.openInNewTab(targetUrl, this.openContextInBackground);
           }
           this.hideContextMenu();
         });
@@ -1160,6 +1357,24 @@
           <div class="xh-section-divider"></div>
 
           <div class="xh-setting-row">
+            <span class="xh-setting-label">Klik w wideo otwiera w tle:</span>
+            <label class="xh-switch">
+              <input type="checkbox" id="xh-toggle-cards-bg" ${this.openCardsInBackground ? 'checked' : ''} />
+              <span class="xh-slider"></span>
+            </label>
+          </div>
+
+          <div class="xh-setting-row">
+            <span class="xh-setting-label">PPM „Otwórz w nowej karcie” w tle:</span>
+            <label class="xh-switch">
+              <input type="checkbox" id="xh-toggle-context-bg" ${this.openContextInBackground ? 'checked' : ''} />
+              <span class="xh-slider"></span>
+            </label>
+          </div>
+
+          <div class="xh-section-divider"></div>
+
+          <div class="xh-setting-row">
             <span class="xh-setting-label">Tryb wizualny:</span>
             <select class="xh-select" id="xh-mode-select">
               <option value="hide" ${this.mode === 'hide' ? 'selected' : ''}>Ukryj całkowicie</option>
@@ -1182,7 +1397,7 @@
             <button type="button" class="xh-btn" id="xh-clear-manual-btn" title="Czyści pamięć ręcznie oznaczonych filmów">Reset ręcznych</button>
           </div>
           <div class="xh-actions">
-            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.4.0)</a>
+            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.5.0)</a>
           </div>
         </div>
       `;
@@ -1190,25 +1405,19 @@
       (this.document.body || this.document.documentElement).appendChild(widget);
       this.widgetElement = widget;
 
-      const pillBtn = widget.querySelector('#xh-toggle-pill');
-      const gearBtn = widget.querySelector('#xh-open-settings');
-      const scrollTopBtn = widget.querySelector('#xh-scroll-top-btn');
-      const closeBtn = widget.querySelector('#xh-close-settings');
-      const modal = widget.querySelector('#xh-settings-modal');
-      const toggleCheckbox = widget.querySelector('#xh-toggle-enabled');
-      const toggleWatched = widget.querySelector('#xh-toggle-watched');
-      const toggleOnline = widget.querySelector('#xh-toggle-online');
-      const togglePaid = widget.querySelector('#xh-toggle-paid');
-      const modeSelect = widget.querySelector('#xh-mode-select');
-      const rescanBtn = widget.querySelector('#xh-rescan-btn');
-      const clearManualBtn = widget.querySelector('#xh-clear-manual-btn');
+      const bindChange = (selector, handler) => {
+        const el = widget.querySelector(selector);
+        if (el) {
+          el.addEventListener('change', (e) => handler(e.target.checked, e));
+        }
+      };
 
+      const pillBtn = widget.querySelector('#xh-toggle-pill');
       if (pillBtn) {
-        pillBtn.addEventListener('click', () => {
-          this.setEnabled(!this.enabled);
-        });
+        pillBtn.addEventListener('click', () => this.setEnabled(!this.enabled));
       }
 
+      const scrollTopBtn = widget.querySelector('#xh-scroll-top-btn');
       if (scrollTopBtn) {
         scrollTopBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1216,60 +1425,47 @@
         });
       }
 
-      if (gearBtn) {
+      const gearBtn = widget.querySelector('#xh-open-settings');
+      const closeBtn = widget.querySelector('#xh-close-settings');
+      const modal = widget.querySelector('#xh-settings-modal');
+
+      if (gearBtn && modal) {
         gearBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           modal.classList.toggle('active');
         });
       }
-
-      if (closeBtn) {
-        closeBtn.addEventListener('click', () => {
-          modal.classList.remove('active');
-        });
+      if (closeBtn && modal) {
+        closeBtn.addEventListener('click', () => modal.classList.remove('active'));
       }
 
-      if (toggleCheckbox) {
-        toggleCheckbox.addEventListener('change', (e) => {
-          this.setEnabled(e.target.checked);
-        });
-      }
+      bindChange('#xh-toggle-enabled', (checked) => this.setEnabled(checked));
+      bindChange('#xh-toggle-watched', (checked) => this.setHideWatched(checked));
+      bindChange('#xh-toggle-online', (checked) => this.setHideOnline(checked));
+      bindChange('#xh-toggle-paid', (checked) => this.setHidePaid(checked));
+      bindChange('#xh-toggle-cards-bg', (checked) => this.setOpenCardsInBackground(checked));
+      bindChange('#xh-toggle-context-bg', (checked) => this.setOpenContextInBackground(checked));
 
-      if (toggleWatched) {
-        toggleWatched.addEventListener('change', (e) => {
-          this.setHideWatched(e.target.checked);
-        });
-      }
-
-      if (toggleOnline) {
-        toggleOnline.addEventListener('change', (e) => {
-          this.setHideOnline(e.target.checked);
-        });
-      }
-
-      if (togglePaid) {
-        togglePaid.addEventListener('change', (e) => {
-          this.setHidePaid(e.target.checked);
-        });
-      }
-
+      const modeSelect = widget.querySelector('#xh-mode-select');
       if (modeSelect) {
-        modeSelect.addEventListener('change', (e) => {
-          this.setMode(e.target.value);
-        });
+        modeSelect.addEventListener('change', (e) => this.setMode(e.target.value));
       }
 
+      const rescanBtn = widget.querySelector('#xh-rescan-btn');
       if (rescanBtn) {
-        rescanBtn.addEventListener('click', () => {
-          this.scan();
-        });
+        rescanBtn.addEventListener('click', () => this.scan());
       }
 
+      const clearManualBtn = widget.querySelector('#xh-clear-manual-btn');
       if (clearManualBtn) {
         clearManualBtn.addEventListener('click', () => {
-          if (confirm('Czy na pewno chcesz wyczyścić historię ręcznie oznaczonych pozycji?')) {
+          const ask = (this.window && typeof this.window.confirm === 'function')
+            ? this.window.confirm('Czy na pewno chcesz wyczyścić historię ręcznie oznaczonych pozycji?')
+            : true;
+          if (ask) {
             this.manualWatched.clear();
-            this.saveManualWatched();
+            this.manualUnwatched.clear();
+            this.saveManualLists();
             this.scan();
           }
         });
@@ -1281,45 +1477,38 @@
 
       const dot = this.document.getElementById('xh-pill-dot');
       const count = this.document.getElementById('xh-pill-count');
-      const toggle = this.document.getElementById('xh-toggle-enabled');
-      const toggleWatched = this.document.getElementById('xh-toggle-watched');
-      const toggleOnline = this.document.getElementById('xh-toggle-online');
-      const togglePaid = this.document.getElementById('xh-toggle-paid');
+      if (dot) dot.classList.toggle('off', !this.enabled);
+      if (count) count.textContent = String(this.stats.hiddenCount);
+
+      const checkboxes = [
+        ['xh-toggle-enabled', this.enabled],
+        ['xh-toggle-watched', this.hideWatched],
+        ['xh-toggle-online', this.hideOnline],
+        ['xh-toggle-paid', this.hidePaid],
+        ['xh-toggle-cards-bg', this.openCardsInBackground],
+        ['xh-toggle-context-bg', this.openContextInBackground]
+      ];
+      for (let i = 0; i < checkboxes.length; i++) {
+        const el = this.document.getElementById(checkboxes[i][0]);
+        if (el) el.checked = checkboxes[i][1];
+      }
+
       const modeSelect = this.document.getElementById('xh-mode-select');
+      if (modeSelect) modeSelect.value = this.mode;
 
-      const statWatched = this.document.getElementById('xh-stat-watched');
-      const statOnline = this.document.getElementById('xh-stat-online');
-      const statPaid = this.document.getElementById('xh-stat-paid');
-      const statHidden = this.document.getElementById('xh-stat-hidden');
-      const statUnwatched = this.document.getElementById('xh-stat-unwatched');
-      const statTotal = this.document.getElementById('xh-stat-total');
-      const statManual = this.document.getElementById('xh-stat-manual');
-
-      if (dot) {
-        if (this.enabled) dot.classList.remove('off');
-        else dot.classList.add('off');
+      const statsMap = [
+        ['xh-stat-watched', this.stats.watchedCount],
+        ['xh-stat-online', this.stats.onlineCount],
+        ['xh-stat-paid', this.stats.paidCount],
+        ['xh-stat-hidden', this.stats.hiddenCount],
+        ['xh-stat-unwatched', this.stats.unwatchedCount],
+        ['xh-stat-total', this.stats.totalVideos],
+        ['xh-stat-manual', this.manualWatched.size]
+      ];
+      for (let i = 0; i < statsMap.length; i++) {
+        const el = this.document.getElementById(statsMap[i][0]);
+        if (el) el.textContent = String(statsMap[i][1]);
       }
-
-      if (count) {
-        count.textContent = String(this.stats.hiddenCount);
-      }
-
-      if (toggle) toggle.checked = this.enabled;
-      if (toggleWatched) toggleWatched.checked = this.hideWatched;
-      if (toggleOnline) toggleOnline.checked = this.hideOnline;
-      if (togglePaid) togglePaid.checked = this.hidePaid;
-
-      if (modeSelect) {
-        modeSelect.value = this.mode;
-      }
-
-      if (statWatched) statWatched.textContent = String(this.stats.watchedCount);
-      if (statOnline) statOnline.textContent = String(this.stats.onlineCount);
-      if (statPaid) statPaid.textContent = String(this.stats.paidCount);
-      if (statHidden) statHidden.textContent = String(this.stats.hiddenCount);
-      if (statUnwatched) statUnwatched.textContent = String(this.stats.unwatchedCount);
-      if (statTotal) statTotal.textContent = String(this.stats.totalVideos);
-      if (statManual) statManual.textContent = String(this.manualWatched.size);
     }
 
     registerTampermonkeyMenu() {
@@ -1337,6 +1526,12 @@
           GM_registerMenuCommand('🟡 Przełącz filtr: Paid (Płatne)', () => {
             this.setHidePaid(!this.hidePaid);
           });
+          GM_registerMenuCommand('🖱️ Przełącz: Klik w wideo otwiera w tle', () => {
+            this.setOpenCardsInBackground(!this.openCardsInBackground);
+          });
+          GM_registerMenuCommand('🔗 Przełącz: PPM „Otwórz w nowej karcie” w tle', () => {
+            this.setOpenContextInBackground(!this.openContextInBackground);
+          });
           GM_registerMenuCommand('🔄 Skanuj stronę ponownie', () => {
             this.scan();
           });
@@ -1344,9 +1539,7 @@
             this.setMode(this.mode === 'hide' ? 'dim' : 'hide');
           });
           GM_registerMenuCommand('🌐 GitHub - Sprawdź aktualizacje', () => {
-            if (this.window) {
-              this.window.open('https://github.com/WilluxOne/xhamster-hide-watched', '_blank');
-            }
+            this.openInNewTab('https://github.com/WilluxOne/xhamster-hide-watched', false);
           });
         } catch (e) {}
       }
@@ -1361,6 +1554,17 @@
         clearTimeout(this.scanDebounceTimer);
         this.scanDebounceTimer = null;
       }
+      if (this.urlChangeTimer) {
+        clearTimeout(this.urlChangeTimer);
+        this.urlChangeTimer = null;
+      }
+      for (let i = 0; i < this._cleanupFns.length; i++) {
+        try {
+          this._cleanupFns[i]();
+        } catch (e) {}
+      }
+      this._cleanupFns = [];
+
       if (this.widgetElement && this.widgetElement.parentNode) {
         this.widgetElement.parentNode.removeChild(this.widgetElement);
         this.widgetElement = null;

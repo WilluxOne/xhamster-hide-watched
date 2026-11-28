@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
-  "timestamp_start": "2026-11-27T16:56:00Z",
+  "timestamp_start": "2026-11-28T00:51:00Z",
   "provenance": "git-ls-files",
   "files": [
     {
       "path": "xhamster-hide-watched.user.js",
       "role": "code",
-      "size_bytes": 47318,
-      "rationale": "Primary Tampermonkey userscript implementing DOM scanning, Watched/Online/Paid filtering, CSS injection, floating UI widget, context menu, and storage persistence."
+      "size_bytes": 58875,
+      "rationale": "Primary Tampermonkey userscript implementing single-pass Watched/Online/Paid classification, CSS :has() hiding/dimming, background tab click/context-menu opening, scroll-to-top button, and window-scoped storage."
     },
     {
       "path": "tests/hider_core.test.js",
@@ -20,6 +20,18 @@
       "role": "test",
       "size_bytes": 8750,
       "rationale": "Extended test suite covering Online cam and Paid/Faphouse badge detection, SVG text filtering, false-positive protection, and per-filter toggles."
+    },
+    {
+      "path": "tests/scroll_top.test.js",
+      "role": "test",
+      "size_bytes": 6908,
+      "rationale": "Test suite verifying .xh-widget-row layout, #xh-scroll-top-btn SVG button, CSS rules, smooth scrollToTop(), and fallback error handling."
+    },
+    {
+      "path": "tests/background_open.test.js",
+      "role": "test",
+      "size_bytes": 10139,
+      "rationale": "Test suite verifying v1.5.0 background tab opening on card click and context menu, guardrails for modifiers/buttons/creator links, native unmarkAsWatched, storage validation, and destroy() cleanup."
     },
     {
       "path": "tests/fixtures/xhamster_sample.html",
@@ -36,7 +48,7 @@
     {
       "path": "package.json",
       "role": "config",
-      "size_bytes": 402,
+      "size_bytes": 420,
       "rationale": "Node.js project manifest defining test script (`node --test tests/*.test.js`) and jsdom devDependency."
     },
     {
@@ -48,13 +60,13 @@
     {
       "path": "README.md",
       "role": "docs",
-      "size_bytes": 4707,
+      "size_bytes": 7460,
       "rationale": "User-facing installation, feature overview, and GitHub update documentation."
     },
     {
       "path": "PROJECT_CONTEXT.md",
       "role": "docs",
-      "size_bytes": 8084,
+      "size_bytes": 10941,
       "rationale": "Project architecture, build/test instructions, and version history handoff document."
     }
   ]

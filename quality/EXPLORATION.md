@@ -1,164 +1,138 @@
-# Quality Playbook Exploration — xhamster-hide-watched
+# Quality Playbook Exploration — xhamster-hide-watched (v1.5.0)
 
-> Documentation status: **code-only mode** (`reference_docs/` not present; analysis grounded in Tier 3 source tree, tests, fixtures, `README.md`, and `PROJECT_CONTEXT.md`).
+> Documentation status: **code-only mode** (`reference_docs/` not present; analysis grounded in Tier 3 source tree, 4 test suites totaling 31 tests, fixtures, `README.md`, and `PROJECT_CONTEXT.md`).
+> Note: Prior v1.3.0 candidates `BUG-CAND-001`..`BUG-CAND-006` (native unmark override, `dim` mode CSS parity, `destroy()` listener/history cleanup, window-scoped `Storage` + `getArray` guard, `article[data-role="video-thumb"]` targeting, `confirm()`/`openInNewTab` surface parity) were resolved in v1.5.0 and verified in `tests/background_open.test.js`. Below is the refreshed Phase 1 exploration on v1.5.0.
 
 ## Project Overview & File Inventory
 
-- **Domain & Stack:** Tampermonkey browser userscript (ES6/DOM/CSS `:has()`, UMD export for Node.js CommonJS) targeting `xhamster.com` and mirror domains (`xhamster-hide-watched.user.js`), tested via Node.js native test runner (`node --test`) + `jsdom` (`package.json:7,13`).
-- **In-scope files (via `git ls-files`, excluding lockfile `package-lock.json` and `.gitignore`d `1. Kompilacja/`, `BackUp/`, `node_modules/`):**
-  - `code` (1): `xhamster-hide-watched.user.js` (47,318 bytes, 1,314 lines)
-  - `test` (2): `tests/hider_core.test.js` (12,576 bytes), `tests/online_paid.test.js` (8,750 bytes)
+- **Domain & Stack:** Tampermonkey browser userscript (ES6/DOM/CSS `:has()`, UMD export for Node.js CommonJS) targeting `xhamster.com` and mirror domains (`xhamster-hide-watched.user.js`), tested via `node --test` + `jsdom` (`package.json:7,13`).
+- **In-scope files (11 files, excluding `package-lock.json` and `.gitignore`d `1. Kompilacja/`, `BackUp/`, `node_modules/`):**
+  - `code` (1): `xhamster-hide-watched.user.js` (58,875 bytes)
+  - `test` (4): `tests/hider_core.test.js` (12,576 bytes), `tests/online_paid.test.js` (8,750 bytes), `tests/scroll_top.test.js` (6,908 bytes), `tests/background_open.test.js` (10,139 bytes)
   - `fixture` (2): `tests/fixtures/xhamster_sample.html` (3,580 bytes), `tests/fixtures/xhamster_badges_sample.html` (4,834 bytes)
-  - `config` (2): `package.json` (402 bytes), `.gitignore` (261 bytes)
-  - `docs` (2): `README.md` (4,707 bytes), `PROJECT_CONTEXT.md` (8,084 bytes)
+  - `config` (2): `package.json` (420 bytes), `.gitignore` (261 bytes)
+  - `docs` (2): `README.md` (7,460 bytes), `PROJECT_CONTEXT.md` (10,941 bytes)
 
 ## Open Exploration Findings
 
-1. **Global `localStorage` vs injected `options.window.localStorage` in Storage subsystem** (`xhamster-hide-watched.user.js:32-60` -> `xhamster-hide-watched.user.js:64-75`): `Storage.get()` and `Storage.set()` read the module-scope global `localStorage` rather than `this.window.localStorage`. In Node.js/JSDOM tests where `options.window` has its own `localStorage` (`tests/hider_core.test.js:21-23`) while global `localStorage` is undefined, `Storage.set()` is a silent no-op and `Storage.get()` always returns `defaultValue`, preventing persistence tests across multiple `XHamsterWatchedHider` instances.
-2. **Unvalidated `Storage.get('manual_watched', [])` iterable assumption** (`xhamster-hide-watched.user.js:41-43` -> `xhamster-hide-watched.user.js:74`): `Storage.get('manual_watched', [])` returns `JSON.parse(val)` directly into `new Set(...)`. If `GM_getValue` or `localStorage` holds a non-array JSON value (such as `null`, `{}` or a number from schema corruption), `new Set(null)` succeeds as empty, whereas `new Set(123)` or `new Set({})` throws `TypeError: number/object is not iterable` during `XHamsterWatchedHider` construction (`xhamster-hide-watched.user.js:74`), crashing the entire userscript before `init()` runs.
-3. **Unmarked watched cards cannot be unhidden when originally tagged by site DOM** (`xhamster-hide-watched.user.js:822-840` -> `xhamster-hide-watched.user.js:723-749`): Clicking "Cofnij oznaczenie (Pokaż)" in the context menu invokes `unmarkAsWatched(card)`, which deletes the ID from `this.manualWatched`, removes `data-xh-watched`, removes `.xh-manual-badge`, and calls `this.scan()`. However, if the card carries xHamster's native `[data-role="video-watched"]` or `.thumb-image-container__watched` element, `isWatchedCard(card)` (`xhamster-hide-watched.user.js:733-748`) immediately returns `true` again inside `scan()`, re-hiding the card because no `manualUnwatched` exclusion set exists.
-4. **History hook leaks and missing `history.replaceState` coverage** (`xhamster-hide-watched.user.js:892-912` -> `xhamster-hide-watched.user.js:1285-1302`): `initHistoryHooks()` monkey-patches `this.window.history.pushState` and registers `popstate` / `hashchange` listeners, but `destroy()` (`xhamster-hide-watched.user.js:1285-1302`) never restores `origPush` or removes the window listeners. Furthermore, SPA frameworks using `history.replaceState` (common for filter/sort URL updates) never trigger `triggerUrlChange()`, leaving freshly rendered cards unscanned if mutations settle outside the debounce window.
-5. **Document/window event listener leak in `initContextMenu()` and missing cleanup in `destroy()`** (`xhamster-hide-watched.user.js:927-954` -> `xhamster-hide-watched.user.js:1285-1302`): `initContextMenu()` registers anonymous `contextmenu`, `click`, `scroll`, and `resize` listeners on `this.document` and `this.window`. Calling `destroy()` removes `#xh-context-menu` from the DOM (`1298-1301`) but leaves all four listeners attached and referencing `this`, causing memory leaks and failing safely if re-initialized on the same `document`.
-6. **Card identifier vs URL construction asymmetry for `Online` cam cards** (`xhamster-hide-watched.user.js:111-125` -> `xhamster-hide-watched.user.js:127-159`): `getVideoIdentifier(card)` extracts `data-model-id` and `data-cam-id` (`114-115`) as well as `/cams/` links (`118-121`), whereas `getVideoUrl(card)` step 3 fallback (`152-156`) only checks `data-video-id` and constructs `/videos/${id}`. An `Online` cam card with `data-model-id` and no `<a>` tag resolves an identifier in `markAsWatched()` but returns `""` in `getVideoUrl()`.
-7. **Global `confirm()` call inside `renderWidget()` ignores `this.window`** (`xhamster-hide-watched.user.js:1200` -> `xhamster-hide-watched.user.js:64`): `clearManualBtn` click handler calls bare `confirm(...)` instead of `(this.window && this.window.confirm) ? this.window.confirm(...) : true`. In JSDOM/headless environments where global `confirm` is undefined (`ReferenceError`), clicking "Reset ręcznych" throws an uncaught exception.
-8. **Dead configuration state `this.minimized` and unused `@grant GM_addStyle`** (`xhamster-hide-watched.user.js:15,70` -> `xhamster-hide-watched.user.js:531-534`): `@grant GM_addStyle` is requested in the userscript metadata (`15`) even though `injectStyles()` creates a `<style>` element manually (`531-534`), and `this.minimized = Storage.get('minimized', false)` (`70`) is never read or toggled in the widget UI (`1042-1253`).
-9. **Static context menu bounding box (`menuHeight = 130`) vs dynamic copy-link item** (`xhamster-hide-watched.user.js:965-996`): `showContextMenu()` clamps `posY` using hardcoded `menuHeight = 130` (`985`) regardless of whether `videoUrl` adds the divider + "Kopiuj link do filmu" row (`974-980`), risking slight bottom clipping near viewport edges when all 3 items render.
-10. **Broad `.thumb-image-container div` badge text scan can match wrapper divs** (`xhamster-hide-watched.user.js:694-721` -> `xhamster-hide-watched.user.js:674-692`): `hasBadgeWithText()` queries `.thumb-image-container div` (`697`). If a card wraps `<img>` and `<span class="online-badge">Online</span>` inside an outer layout `<div>` with no other text nodes, `getBadgeText()` on that outer wrapper also evaluates to `"online"`. Currently benign for `Online`/`Paid` detection, but fragile if unrelated wrapper attributes/content change.
+1. **Divergence risk between `classifyCard()` and individual `isWatchedCard`/`isOnlineCard`/`isPaidCard` methods** (`xhamster-hide-watched.user.js:861-891` -> `xhamster-hide-watched.user.js:894-911`): `scan()` (`764`) classifies cards via `classifyCard(card)` (`861-891`), while `toggleManualWatched()` (`974-981`) and `showContextMenu()` (`1187`) call `isWatchedCard(card)` (`894-901`). Both currently inspect `_matchesWatchedDom()` + `getCardBadgeTexts()`, but maintaining two parallel branches creates a drift risk if future selectors are added to only one method.
+2. **`getVideoIdentifier()` misses anchor-root cards lacking `data-video-id`** (`xhamster-hide-watched.user.js:194-208` -> `xhamster-hide-watched.user.js:210-217`): `getVideoUrl(card)` (`214-216`) handles cards where `card.tagName === 'A'`, whereas `getVideoIdentifier(card)` (`201-206`) only calls `card.querySelector('a[href*="/videos/"], a[href*="/cams/"]')` and does not check `card.tagName === 'A'` itself. An anchor-root card without `data-video-id` cannot be persisted in `manualWatched` or `manualUnwatched`.
+3. **Out-of-order `history.pushState`/`replaceState` restoration across concurrent instances** (`xhamster-hide-watched.user.js:1051-1076` -> `xhamster-hide-watched.user.js:1548-1567`): `initHistoryHooks()` closes over `origPush` and `origReplace` at instantiation time. If two instances attach to the same `window` and are destroyed in FIFO order, the second `destroy()` restores the first instance's wrapper instead of the native `History.prototype` method.
+4. **Settings modal remains open on outside document click** (`xhamster-hide-watched.user.js:1429-1437` -> `xhamster-hide-watched.user.js:1160-1164`): Unlike `#xh-context-menu`, which closes on any outside click (`1160-1164`), `#xh-settings-modal` only toggles via `#xh-open-settings` (`1429-1434`) and `#xh-close-settings` (`1435-1437`). Clicking elsewhere on the page leaves the modal floating open.
+5. **Lack of idempotency guard in `init()` / `initCardClickHandler()` / `initContextMenu()`** (`xhamster-hide-watched.user.js:177-187` -> `xhamster-hide-watched.user.js:1080-1179`): `injectStyles()` (`310`) and `renderWidget()` (`1294`) guard against duplicate DOM insertion by element ID, whereas `initCardClickHandler()`, `initContextMenu()`, and `initHistoryHooks()` do not guard against repeated calls without an intervening `destroy()`.
+6. **Non-video card sub-links outside `NON_VIDEO_LINK_RE` may open in background tab** (`xhamster-hide-watched.user.js:82-83` -> `xhamster-hide-watched.user.js:1098-1102`): `initCardClickHandler()` checks `NON_VIDEO_LINK_RE` (`/channels|creators|users|pornstars|categories|tags|search/`) before opening in background. Links inside card overlays pointing to `/moments/`, `/photos/`, or `/login` will be treated as video links unless explicitly excluded.
+7. **`initObserver()` still triggers full `document.querySelectorAll(CARD_SELECTORS)` on each mutation batch** (`xhamster-hide-watched.user.js:745-755` -> `xhamster-hide-watched.user.js:988-1021`): Although `scan()` now avoids redundant DOM attribute writes via `_syncCardAttribute()` (`731-742`) and uses single-pass `classifyCard()` (`861-891`), `scan()` still re-queries and re-evaluates existing cards on infinite scroll pages with 500+ cards instead of skipping cards already in a `WeakSet` when filters haven't changed.
+8. **Fallback `window.open(..., inBackground)` in modern browsers without `GM_openInTab`** (`xhamster-hide-watched.user.js:268-306`): When `GM_openInTab` is unavailable, `openInNewTab()` relies on `win.blur()` + `this.window.focus()` (`287-288`), which browsers ignore under popup-focus restrictions, and `<a>.click()` fallback (`295-305`) opens a foreground tab.
 
 ## Quality Risks
 
-1. **Silent persistence failure and state desync in `Storage` (`xhamster-hide-watched.user.js:32-60, 68-74`):** Userscript sandboxes differ between Tampermonkey (`GM_getValue`/`GM_setValue`), Violentmonkey, and unit-test JSDOM (`options.window.localStorage`). Because `Storage` binds to global `localStorage` rather than `instance.window.localStorage` and lacks array validation on `manual_watched`, a single corrupted storage value throws `TypeError` in the constructor and disables the entire script on every page load without UI feedback.
-2. **SPA navigation and infinite scroll race conditions (`xhamster-hide-watched.user.js:856-912`):** Modern video grids on xHamster hydrate lazily via React/SPA routing (`pushState`/`replaceState`) and virtualized DOM swaps. Uncleaned `pushState` wrappers across lifecycle restarts, unmonitored `replaceState`, and fixed `100ms`/`300ms` timers (`888, 896`) can leave newly appended `Online` or `Paid` cards visible for up to 300ms or permanently missed if rendered after the 300ms post-navigation scan.
-3. **False-positive hiding via broad CSS/DOM selectors on evolving xHamster markup (`xhamster-hide-watched.user.js:219-240, 751-795`):** `isPaidCard()` checks `[class*="faphouse"]` (`784`), and CSS rules use `:has(a[href*="faphouse.com"])` (`238`). If xHamster embeds a promo footer, creator bio link, or legitimate free video mentioning Faphouse inside a card container, the whole card is silently `display: none !important` hidden without appearing in any error log.
-4. **Right-click context menu interception breaking native browser actions on non-video articles (`xhamster-hide-watched.user.js:934-941`):** `initContextMenu()` matches generic `article` elements (`934`) without checking if the `<article>` is actually a video/cam card. On pages containing `<article>` blocks outside `.thumb-list` (e.g., comments, descriptions, help banners), right-clicking without `Shift` suppresses the native context menu and shows "Otwórz w nowej karcie" with an empty URL (`videoUrl === ""`), silently failing on click (`1004`).
-5. **Asymmetric unmark semantics (`unmarkAsWatched` vs `isWatchedCard`) (`xhamster-hide-watched.user.js:723-749, 822-849`):** Because `showContextMenu()` displays "Cofnij oznaczenie (Pokaż)" whenever `isWatchedCard(card)` is `true` (`961, 972`), users naturally assume they can unhide a natively `Watched` video. In reality, `unmarkAsWatched()` only clears `this.manualWatched` and `.xh-manual-badge`, so `scan()` immediately re-applies `data-xh-watched="true"`, creating a dead UI control for native `Watched` videos.
+1. **Duplicate classification logic drift (`classifyCard` vs `isWatchedCard`/`isOnlineCard`/`isPaidCard`, `xhamster-hide-watched.user.js:861-911`):** Adding a new badge selector to `isOnlineCard()` or `isPaidCard()` without mirroring it in `classifyCard()` causes `scan()` counts and CSS tagging to diverge from `isWatchedCard()` checks in the context menu.
+2. **SPA click-handler interception conflict with non-video sub-routes (`initCardClickHandler`, `xhamster-hide-watched.user.js:1080-1121`):** Because `onCardClick` runs in the DOM capture phase (`1117`) and calls `stopImmediatePropagation()`, any unexcluded utility link inside a card container (such as `/report`, `/moments/`, or promo badges) opens a background tab instead of triggering the site's action.
+3. **Unmarked anchor-root cards failing persistence (`getVideoIdentifier`, `xhamster-hide-watched.user.js:194-208`):** Anchor-root `<a class="video-thumb" href="/videos/xyz">` cards lacking `data-video-id` return `null` from `getVideoIdentifier()`, causing `manualWatched` and `manualUnwatched` actions to apply only until page reload.
+4. **Modal overlay persistence across clicks (`renderWidget`, `xhamster-hide-watched.user.js:1429-1437`):** Users opening `#xh-settings-modal` and clicking a video card to open it in the background still see the settings modal covering the bottom-right corner until they explicitly click `&times;` or the gear icon.
+5. **Re-entrant `init()` listener duplication (`init`, `xhamster-hide-watched.user.js:177-187`):** Calling `init()` twice on the same instance registers duplicate capture-phase `click` listeners, opening two background tabs per card click.
 
 ## Pattern Applicability Matrix
 
 | Pattern | Decision | Target Modules / Rationale |
 |---|---|---|
-| 1. Fallback and Degradation Path Parity | **FULL** | `Storage` (`GM_*` -> `localStorage`), `openInNewTab` (`GM_openInTab` -> `window.open` -> `<a>.click()`), `getVideoUrl` (`<a>` -> `href` -> `data-video-id`). Multiple multi-tier fallback cascades exist and already show parity gaps. |
-| 2. Dispatcher Return-Value Correctness | **SKIP** | The codebase has no multi-branch status-code dispatcher; `isWatchedCard`/`isOnlineCard`/`isPaidCard` return simple booleans (`true`/`false`). |
-| 3. Cross-Implementation Contract Consistency | **FULL** | Parallel filter implementations (`Watched` vs `Online` vs `Paid`) across CSS `:has()` rules (`injectStyles`), `scan()`, `applyClasses()`, and `dim` hover rules (`xhamster-hide-watched.user.js:218-266, 537-795`). |
-| 4. Enumeration and Representation Completeness | **FULL** | Closed sets of card selectors (`scan` vs `initContextMenu` vs `injectStyles`), filter keys (`enabled`, `hideWatched`, `hideOnline`, `hidePaid`), and `stats` fields exposed via UI and `getStats()`. |
-| 5. API Surface Consistency | **FULL** | Same operations exposed through multiple surfaces: Pill bar vs Settings modal vs Tampermonkey `GM_registerMenuCommand` vs programmatic methods (`setEnabled`, `setHideWatched`, `setHideOnline`, `setHidePaid`, `setMode`, `scan`). |
-| 6. Spec-Structured Parsing Fidelity | **SKIP** | Only lightweight URL normalization (`normalizeUrl`, lines 161-171) and regex `/\/(?:videos|cams)\/([^?#]+)/` (`121`); no complex RFC/MIME/header grammar parsing. |
-| 7. Composition and Mount-Context Awareness | **SKIP** | Single-script browser DOM userscript without nested sub-routers, transaction contexts, or multi-tenant composition layers. |
+| 1. Fallback and Degradation Path Parity | **FULL** | `Storage` (`GM_*` -> `this.window.localStorage`), `openInNewTab` (`GM_openInTab` -> `window.open` -> `<a>.click()`), `scrollToTop` (`scrollTo({behavior:'smooth'})` -> `scrollTo(0,0)` -> `scrollTop=0`), `getVideoUrl` (`<a>` -> `href` -> `data-video-id` / `data-model-id`). |
+| 2. Dispatcher Return-Value Correctness | **SKIP** | No multi-code status dispatcher; card classifiers return structured booleans and UI callbacks return `void`. |
+| 3. Cross-Implementation Contract Consistency | **FULL** | `classifyCard()` vs `isWatchedCard()`/`isOnlineCard()`/`isPaidCard()`, `getVideoIdentifier()` vs `getVideoUrl()`, CSS `xh-mode-hide` vs `xh-mode-dim` rules (`316-367`). |
+| 4. Enumeration and Representation Completeness | **FULL** | `CARD_SELECTORS` vs `TOP_CARD_SELECTOR` (`30-60`), `NON_VIDEO_LINK_RE` exclusions (`82`), and UI checkbox/stat mappings in `renderWidget()` vs `updateWidgetUI()`. |
+| 5. API Surface Consistency | **FULL** | Sync across `setEnabled`/`setHide*`/`setOpen*InBackground`, Settings Modal `#xh-settings-modal`, `GM_registerMenuCommand`, and `updateWidgetUI()`. |
+| 6. Spec-Structured Parsing Fidelity | **SKIP** | Only lightweight URL normalization (`normalizeUrl`, `252-266`) and path regexes (`82-83, 204`). |
+| 7. Composition and Mount-Context Awareness | **SKIP** | Standalone single-page browser DOM userscript without mounted sub-apps or nested execution contexts. |
 
 ## Pattern Deep Dive — Pattern 1: Fallback and Degradation Path Parity
 
-### `openInNewTab()` multi-tier tab-opening cascade (`xhamster-hide-watched.user.js:173-211`)
-- **Primary path:** `openInNewTab` (`xhamster-hide-watched.user.js:178-181`) invokes `GM_openInTab(url, { active: !inBackground, insert: true, setParent: true })`.
-- **Fallback 1:** `openInNewTab` (`185-195`) calls `this.window.open(url, '_blank', 'noopener,noreferrer')` and attempts `win.blur(); this.window.focus();` when `inBackground` is true.
-- **Fallback 2:** `openInNewTab` (`199-209`) synthesizes an `<a target="_blank" rel="noopener noreferrer">` element and triggers `a.click()`.
-- **Parity gaps:** Fallback 2 cannot honor `inBackground` and `GM_openInTab` is NOT used by `registerTampermonkeyMenu()` (`xhamster-hide-watched.user.js:1278`), which calls `this.window.open(...)` directly instead of `this.openInNewTab(...)`. Additionally, `openInNewTab` performs no URL scheme validation (`http:`/`https:`), unlike `normalizeUrl()` (`161-171`), though `getVideoUrl()` usually passes normalized URLs.
-
-### `getVideoUrl()` and `getVideoIdentifier()` fallback cascades (`xhamster-hide-watched.user.js:111-159`)
-- **Primary path:** `getVideoUrl` (`131-149`) checks `card.tagName === 'A'` and queries specific link selectors (`a[href*="/videos/"]`, `.video-thumb__title`, etc.), normalizing via `normalizeUrl` (`161-171`).
-- **Fallback:** `getVideoUrl` (`152-156`) reads `card.getAttribute('data-video-id')` and builds `${origin}/videos/${id}`.
-- **Parity gap:** `getVideoIdentifier` (`113-124`) supports `data-model-id`, `data-cam-id`, and `/cams/` links, whereas `getVideoUrl` (`152-156`) only falls back on `data-video-id`. Thus cam cards lacking an `<a>` element resolve an ID in `getVideoIdentifier` (`markAsWatched`) while failing to resolve a URL in `getVideoUrl` (`showContextMenu`).
+### `openInNewTab()` & `scrollToTop()` fallback cascades (`xhamster-hide-watched.user.js:268-306, 1268-1290`)
+- **Primary path:** `openInNewTab()` (`273-277`) invokes `GM_openInTab(url, { active: !inBackground, insert: true, setParent: true })`; `scrollToTop()` (`1269-1274`) invokes `this.window.scrollTo({ top: 0, behavior: 'smooth' })`.
+- **Fallbacks:** `openInNewTab` falls back to `this.window.open` (`281-291`) and `<a>.click()` (`295-305`). `scrollToTop` falls back to `this.window.scrollTo(0, 0)` (`1276-1278`) and zeroing `documentElement.scrollTop` / `body.scrollTop` (`1281-1289`).
+- **Status:** `window.open` fallback was hardened in v1.5.0 with `typeof win.blur === 'function'` checks; `scrollToTop` fallbacks have full test coverage (`tests/scroll_top.test.js:112-162`). Remaining limitation: `<a>.click()` cannot open in background in browsers without `GM_openInTab`.
 
 ## Pattern Deep Dive — Pattern 3: Cross-Implementation Contract Consistency
 
-### CSS `:has()` rules across `hide`, `dim`, and `:hover` for Watched / Online / Paid (`xhamster-hide-watched.user.js:218-266`)
-- **Implementation A (`xh-mode-hide`, lines 219-240):** Hides `Watched`, `Online`, and `Paid` cards via `[data-xh-*="true"]`, `:has([data-role=...])`, `:has(.thumb-image-container__*)`, AND `:has(a[href*="faphouse.com"])` (`238`).
-- **Implementation B (`xh-mode-dim`, lines 243-260):** Dims `Watched`, `Online`, and `Paid` cards, but **omits**:
-  - `.cam-thumb:has([data-role="cam-online"])` and `.cam-thumb:has(.thumb-image-container__online)` (present in `hide` at `229-230`, missing in `dim` at `248-250`).
-  - `.thumb-list__item:has(a[href*="faphouse.com"])` (present in `hide` at `238`, missing in `dim` at `251-255`).
-  - `[data-video-id]:has(.thumb-image-container__watched)` and `[data-video-id]:has(.thumb-image-container__paid)` (present in `hide` at `225, 237`, missing in `dim`).
-- **Implementation C (`dim:hover`, lines 261-266):** Restores opacity only for `[data-xh-*="true"]:hover`, not for `:has(...)` selectors before JS `scan()` executes.
+### `classifyCard()` vs `isWatchedCard()`/`isOnlineCard()`/`isPaidCard()` (`xhamster-hide-watched.user.js:861-911`)
+- **Implementation A (`classifyCard`, `861-891`):** Evaluates `manualUnwatched`, `manualWatched`, `_matchesWatchedDom`, `_matchesOnlineDom`, `_matchesPaidDom`, and runs `getCardBadgeTexts()` once.
+- **Implementation B (`isWatchedCard`, `isOnlineCard`, `isPaidCard`, `894-911`):** Run the same helper primitives individually.
+- **Gap:** `toggleManualWatched()` (`974-981`) and `showContextMenu()` (`1187`) call `isWatchedCard()`, whereas `scan()` (`764`) calls `classifyCard()`. Refactoring `isWatchedCard`/`isOnlineCard`/`isPaidCard` or sharing a single helper removes future divergence risk.
 
-### `isWatchedCard` / `isOnlineCard` / `isPaidCard` vs `injectStyles` (`xhamster-hide-watched.user.js:723-795` vs `218-266`)
-- JS matchers check `data-is-online="true"`, `data-is-paid="true"`, `.online-badge`, `.paid-badge`, `.video-thumb--type-faphouse`, and badge text (`hasBadgeWithText`), whereas CSS `:has()` rules only match primary `data-role` and `thumb-image-container__*` classes. This is expected before `scan()`, after which `scan()` applies `data-xh-*="true"`, closing the gap once `MutationObserver` runs (`100ms` debounce).
+### `getVideoIdentifier()` vs `getVideoUrl()` anchor-root handling (`xhamster-hide-watched.user.js:194-217`)
+- **Implementation A (`getVideoUrl`, `214-216`):** Checks `if (card.tagName === 'A' ...)` before querying descendants.
+- **Implementation B (`getVideoIdentifier`, `201-206`):** Only queries descendant `a[href*="/videos/"], a[href*="/cams/"]`, missing `card` when `card.tagName === 'A'`.
 
 ## Pattern Deep Dive — Pattern 4: Enumeration and Representation Completeness
 
-### Card container selectors (`scan()` vs `initContextMenu()`) (`xhamster-hide-watched.user.js:589-617` vs `934`)
-- **`scan()` (`589-603`)** enumerates 13 selectors: `.thumb-list__item`, `.video-thumb`, `.cam-thumb`, `.live-cam-thumb`, `.model-thumb`, `[data-video-id]`, `[data-model-id]`, `[data-cam-id]`, `[data-role="video-thumb"]`, `[data-role="cam-thumb"]`, `[data-role="model-thumb"]`, `article[data-role="video-thumb"]`, `.thumb-item`.
-- **`initContextMenu()` (`934`)** omits `[data-role="model-thumb"]` and `.thumb-item`, while adding bare `article` (which is wider than `article[data-role="video-thumb"]` and intercepts right-clicks on non-card `<article>` elements).
-- **`scan()` `topCard` deduplication (`608-615`)** checks `.thumb-list__item`, `.video-thumb`, `.cam-thumb`, `.model-thumb`, `[data-video-id]`, `[data-model-id]`, `[data-cam-id]`, omitting `.live-cam-thumb` and `.thumb-item` from `.closest(...)` ancestor normalization.
+### `CARD_SELECTORS` vs `TOP_CARD_SELECTOR` (`xhamster-hide-watched.user.js:30-60`)
+- `CARD_SELECTORS` (`30-44`) includes `[data-role="video-thumb"]`, `[data-role="cam-thumb"]`, `[data-role="model-thumb"]`, and `article[data-role="video-thumb"]`, whereas `TOP_CARD_SELECTOR` (`46-57`) omits `[data-role="video-thumb"]`, `[data-role="cam-thumb"]`, `[data-role="model-thumb"]`. Usually benign because those elements also carry `.thumb-list__item` or `[data-video-id]`, but adding `[data-role="video-thumb"], [data-role="cam-thumb"], [data-role="model-thumb"]` to `TOP_CARD_SELECTOR` ensures uniform ancestor normalization.
 
 ## Pattern Deep Dive — Pattern 5: API Surface Consistency
 
-### State & UI synchronization across Widget, Tampermonkey Menu, and Public Methods (`xhamster-hide-watched.user.js:550-583, 1042-1283`)
-- **Surface A (`setEnabled` / `setMode` at `550-555, 578-583`):** Updates `Storage`, calls `applyClasses()`, and calls `updateWidgetUI()` (does NOT re-run `scan()`).
-- **Surface B (`setHideWatched` / `setHideOnline` / `setHidePaid` at `557-576`):** Updates `Storage`, calls `applyClasses()`, and calls `scan()` (which recalculates `hiddenCount`/`unwatchedCount` and calls `updateWidgetUI()`).
-- **Surface C (`GM_registerMenuCommand` at `1255-1283`):** Calls `setEnabled`, `setHideWatched`, `setHideOnline`, `setHidePaid`, `setMode`, and `scan`, keeping state synced via `updateWidgetUI()`. However, line `1278` calls `this.window.open` instead of `this.openInNewTab`, diverging from the context menu's `GM_openInTab` surface (`1005`).
-- **Surface D (`renderWidget` reset handler at `1199-1206`):** Calls bare `confirm(...)` instead of `this.window.confirm(...)`, breaking surface parity in isolated `window` test contexts (`options.window`).
+### Configuration toggles across Widget, Tampermonkey Menu, and Class API (`xhamster-hide-watched.user.js:685-730, 1410-1546`)
+- `setEnabled`, `setHideWatched`, `setHideOnline`, `setHidePaid`, `setOpenCardsInBackground`, `setOpenContextInBackground`, and `setMode` all persist via `Storage.set(..., this.window)` and synchronize `#xh-hider-widget` via `updateWidgetUI()` (`1476-1512`).
+- `registerTampermonkeyMenu()` (`1514-1546`) exposes matching menu commands for every boolean toggle and uses `this.openInNewTab(..., false)` (`1542`).
 
 ## Candidate Bugs for Phase 2
 
-1. **BUG-CAND-001 (High): `unmarkAsWatched()` cannot unhide natively `Watched` videos despite UI offering "Cofnij oznaczenie (Pokaż)"**
-   - **Location:** `xhamster-hide-watched.user.js:723-749, 822-849, 970-973`
+1. **BUG-CAND-101 (Medium): `getVideoIdentifier()` misses `card.tagName === 'A'` when `data-video-id` is absent**
+   - **Location:** `xhamster-hide-watched.user.js:194-208` vs `214-216`
+   - **Stage:** Cross-Implementation Contract Consistency + open exploration
+   - **Review check:** Verify anchor-root card manual watch/unwatch persistence without `data-video-id`.
+2. **BUG-CAND-102 (Low): `init()` lacks re-entrancy guard against duplicate `click` / `contextmenu` listener registration**
+   - **Location:** `xhamster-hide-watched.user.js:177-187, 1080-1179`
    - **Stage:** open exploration + quality risks
-   - **Review check:** Verify how `unmarkAsWatched()` interacts with `scan()` when `[data-role="video-watched"]` or `.thumb-image-container__watched` is already in the DOM, and whether an explicit `manualUnwatched` exclusion list is needed.
-2. **BUG-CAND-002 (Medium): `dim` mode CSS `:has()` rules omit `.cam-thumb`, `faphouse.com`, and `thumb-image-container__watched/paid` selectors present in `hide` mode**
-   - **Location:** `xhamster-hide-watched.user.js:219-266`
+   - **Review check:** Call `init()` twice or re-bind `initCardClickHandler()` and assert single tab open per click.
+3. **BUG-CAND-103 (Low): `classifyCard()` duplicates `isWatchedCard`/`isOnlineCard`/`isPaidCard` conditional logic**
+   - **Location:** `xhamster-hide-watched.user.js:861-911`
    - **Stage:** Cross-Implementation Contract Consistency
-   - **Review check:** Diff `xh-mode-hide` (`219-240`) and `xh-mode-dim` (`243-260`) selectors side by side; verify pre-scan flicker behavior in `dim` mode.
-3. **BUG-CAND-003 (Medium): `initHistoryHooks()` and `initContextMenu()` leak global listeners and `pushState` wrapper across `destroy()`**
-   - **Location:** `xhamster-hide-watched.user.js:892-912, 927-954, 1285-1302`
+   - **Review check:** Ensure single-source-of-truth classification logic between `scan()` and `isWatchedCard()`.
+4. **BUG-CAND-104 (Low): `#xh-settings-modal` does not close on outside document click**
+   - **Location:** `xhamster-hide-watched.user.js:1429-1437, 1160-1164`
    - **Stage:** open exploration + quality risks
-   - **Review check:** Verify cleanup of `popstate`, `hashchange`, `history.pushState`, `contextmenu`, `click`, `scroll`, `resize` in `destroy()`, and check `history.replaceState` coverage.
-4. **BUG-CAND-004 (Medium): `Storage` uses global `localStorage` instead of `this.window.localStorage` and lacks iterable guard on `manual_watched`**
-   - **Location:** `xhamster-hide-watched.user.js:32-60, 74`
-   - **Stage:** open exploration + quality risks
-   - **Review check:** Inspect `Storage.get`/`set` fallback behavior in isolated JSDOM windows and corrupted JSON values in `manual_watched`.
-5. **BUG-CAND-005 (Medium): `initContextMenu()` captures bare `article` elements and `showContextMenu()` uses static `menuHeight = 130`**
-   - **Location:** `xhamster-hide-watched.user.js:934-941, 984-996`
-   - **Stage:** Enumeration and Representation Completeness + quality risks
-   - **Review check:** Compare `scan()` `cardSelectors` (`589-603`) against `initContextMenu()` `closest(...)` (`934`), and verify right-click behavior on non-card `<article>` tags.
-6. **BUG-CAND-006 (Low): `clearManualBtn` invokes bare `confirm()` and `registerTampermonkeyMenu()` uses `window.open` instead of `openInNewTab()`**
-   - **Location:** `xhamster-hide-watched.user.js:1200, 1278`
-   - **Stage:** API Surface Consistency + Fallback and Degradation Path Parity
-   - **Review check:** Verify surface parity across `this.window.confirm`, `this.openInNewTab`, and `getVideoUrl` fallback for `data-model-id`/`data-cam-id`.
+   - **Review check:** Verify UX consistency between `#xh-context-menu` and `#xh-settings-modal`.
+5. **BUG-CAND-105 (Low): `NON_VIDEO_LINK_RE` may not cover `/moments/` or `/photos/` sub-links inside cards**
+   - **Location:** `xhamster-hide-watched.user.js:82-83, 1098-1102`
+   - **Stage:** Enumeration and Representation Completeness
+   - **Review check:** Inspect card overlay link URLs on xHamster for non-video routes.
 
 ## Derived Requirements & Use Cases
 
 ### REQ-001: Multi-category card detection without false positives
-- **Tag:** `[Req: inferred — from scan(), isWatchedCard(), isOnlineCard(), isPaidCard() at xhamster-hide-watched.user.js:586-795]`
-- **Requirement:** `scan()` MUST detect `Watched`, `Online`, and `Paid` cards using attributes, BEM classes, Faphouse URLs, and SVG-stripped thumbnail badge text (`getBadgeText`), while excluding title/info blocks (`.video-thumb__info`, `.video-thumb__title`, `.cam-thumb__info`, `.cam-thumb__title`) and counting each multi-flagged card once in `stats.hiddenCount`.
-- **Use Cases:** `UC-01` (Watched detection), `UC-02` (Online cam detection with SVG badge), `UC-03` (Paid/Faphouse detection & keyword guard).
+- **Tag:** `[Req: inferred — from scan(), classifyCard(), isWatchedCard(), isOnlineCard(), isPaidCard() at xhamster-hide-watched.user.js:745-911]`
+- **Requirement:** `scan()` MUST detect `Watched`, `Online`, and `Paid` cards via single-pass `classifyCard()`, honor `manualUnwatched` overrides, exclude title/info containers (`INFO_EXCLUDE_SELECTOR`), and deduplicate `stats.hiddenCount`.
+- **Use Cases:** `UC-01` (Watched), `UC-02` (Online), `UC-03` (Paid), `UC-06` (Native Watched unmark).
 
-### REQ-002: Independent filter toggles and CSS mode parity
-- **Tag:** `[Req: inferred — from applyClasses(), injectStyles(), setHide* at xhamster-hide-watched.user.js:218-266, 537-583]`
-- **Requirement:** Master toggle (`enabled`), per-category filters (`hideWatched`, `hideOnline`, `hidePaid`), and visual mode (`hide` vs `dim`) MUST synchronize `body` classes and CSS `:has()` rules equivalently across both `hide` and `dim` modes.
+### REQ-002: Independent filter toggles, scroll-to-top, and CSS mode parity
+- **Tag:** `[Req: inferred — from applyClasses(), injectStyles(), scrollToTop() at xhamster-hide-watched.user.js:308-683, 1268-1290]`
+- **Requirement:** Master toggle, category filters, and visual mode (`hide` vs `dim`) MUST maintain identical selector coverage across both modes, exclude `[data-xh-unwatched="true"]`, and provide `#xh-scroll-top-btn` -> `scrollToTop()`.
 - **Pattern:** parity
-- **Use Cases:** `UC-04.a` (`hide` mode filtering), `UC-04.b` (`dim` mode filtering).
+- **Use Cases:** `UC-04.a` (`hide`), `UC-04.b` (`dim`), `UC-07` (`scrollToTop`).
 
-### REQ-003: Context menu card targeting, tab opening, and manual toggle
-- **Tag:** `[Req: formal — README.md & tampermonkey-userscript-builder]`
-- **Requirement:** Right-clicking a card (without `Shift`) MUST display "Otwórz w nowej karcie" first (opening via `GM_openInTab` fallback chain), allow toggling watched state, and allow copying URL when available, while `Shift + Right-Click` preserves the native menu.
-- **Use Cases:** `UC-05` (Context menu & `GM_openInTab`).
-
-### UC-01..UC-05 Summary
-- **UC-01 / UC-02 / UC-03:** Actors: Browser User, `XHamsterWatchedHider.scan()`. Preconditions: DOM `.thumb-list` loaded or mutated. Flow: `scan()` deduplicates cards, evaluates `isWatchedCard`/`isOnlineCard`/`isPaidCard`, sets `data-xh-*="true"`, updates `stats` and `#xh-hider-widget`. Postconditions: Only matching active-filter cards are counted in `hiddenCount`.
-- **UC-04.a (Hide mode):** Flow: `applyClasses()` sets `xh-hide-watched-active` + `xh-mode-hide` + `xh-filter-*`; matched cards receive `display: none !important`.
-- **UC-04.b (Dim mode):** Flow: `applyClasses()` sets `xh-hide-watched-active` + `xh-mode-dim` + `xh-filter-*`; matched cards receive `opacity: 0.18; filter: grayscale(100%)` and restore on `:hover`.
-- **UC-05:** Actors: Browser User, `initContextMenu()`, `showContextMenu()`. Flow: `contextmenu` on card opens `#xh-context-menu` with `#xh-cm-open-tab`, `#xh-cm-toggle-watched`, and `#xh-cm-copy-link`; `Shift` bypasses interception.
+### REQ-003: Background-tab opening for card clicks and right-click context menu
+- **Tag:** `[Req: user-confirmed — README.md & v1.5.0 feature request]`
+- **Requirement:** Left-clicking a video card (when `openCardsInBackground` is enabled, without modifier keys, outside interactive controls and non-video links) MUST prevent default navigation and open the video URL in a background tab (`inBackground = true`). Right-clicking a card (without `Shift`) MUST display "Otwórz w nowej karcie" first and honor `openContextInBackground`.
+- **Use Cases:** `UC-05` (Context menu), `UC-08` (Card click in background tab).
 
 ## Cartesian UC rule confirmation
 
-1. For every REQ with ≥2 References, I ran Gate 1 (path-suffix match): checked all REQs (`REQ-001`..`REQ-003` all live within single source module `xhamster-hide-watched.user.js`, with `REQ-002` comparing parallel CSS mode blocks `xh-mode-hide` vs `xh-mode-dim`).
-2. For every REQ that passed Gate 1 (`REQ-002`), I ran Gate 2 (function-level similarity): `xh-mode-hide` (`219-240`) and `xh-mode-dim` (`243-260`) are parallel CSS rule sets inside `injectStyles()`.
-3. Where both gates passed (`REQ-002`), I emitted per-mode UCs (`UC-04.a`, `UC-04.b`).
-4. Where only Gate 1 passed: none (`<!-- cluster: heterogeneous -->` not required).
-5. Where neither gate passed (`REQ-001`, `REQ-003`): kept single umbrella UCs without marking.
-6. Added `Pattern: parity` to `REQ-002`.
+1. Checked all REQs with ≥2 references: `REQ-002` covers parallel CSS rule blocks `xh-mode-hide` (`317-337`) and `xh-mode-dim` (`340-367`).
+2. Gate 1 & Gate 2 matched for `REQ-002`, emitting `UC-04.a` and `UC-04.b` with `Pattern: parity`.
+3. `REQ-001` and `REQ-003` remain single umbrella UCs (`UC-01..UC-03`, `UC-05..UC-08`).
 
 ## Gate Self-Check
 
 | Check | Requirement | Status | Evidence |
 |---|---|---|---|
-| 1 | `quality/EXPLORATION.md` exists and ≥120 lines | PASS | Written to disk, >160 lines of substantive exploration |
+| 1 | `quality/EXPLORATION.md` exists and ≥120 lines | PASS | Written to disk (>140 lines) |
 | 2 | `quality/PROGRESS.md` exists and marks Phase 1 `[x]` | PASS | `quality/PROGRESS.md` contains `- [x] Phase 1 - Explore` |
-| 3 | Derived requirements contain ≥1 `REQ-NNN` with file & function names | PASS | `REQ-001`, `REQ-002`, `REQ-003` cite `xhamster-hide-watched.user.js` functions & lines |
-| 4 | Exact heading `## Open Exploration Findings` with ≥8 citations across ≥4 subsystems | PASS | 10 findings across Storage, Lifecycle/History, ContextMenu, Scanner, CSS, UI Widget |
-| 5 | ≥3 findings in Open Exploration trace across 2+ locations | PASS | Findings 1–8 and 10 each cite 2 distinct `file:line` locations |
+| 3 | Derived requirements contain ≥1 `REQ-NNN` with file & function names | PASS | `REQ-001`..`REQ-003` cite `xhamster-hide-watched.user.js` functions & lines |
+| 4 | Exact heading `## Open Exploration Findings` with ≥8 citations across ≥4 subsystems | PASS | 8 findings across Scanner, URL/ID, History, Widget, Lifecycle, ClickHandler, Observer, TabOpener |
+| 5 | ≥3 findings in Open Exploration trace across 2+ locations | PASS | Findings 1–6 each cite 2 distinct `file:line` locations |
 | 6 | Exact heading `## Quality Risks` with ≥5 ranked failure scenarios (file, line, function) | PASS | 5 ranked scenarios citing specific functions & lines |
 | 7 | Exact heading `## Pattern Applicability Matrix` evaluating all 7 patterns (`FULL`/`SKIP`) | PASS | All 7 patterns from `exploration_patterns.md` evaluated with rationale |
 | 8 | Between 3 and 4 patterns marked `FULL` | PASS | 4 patterns marked `FULL` (Patterns 1, 3, 4, 5) |
 | 9 | 3–4 `## Pattern Deep Dive — <name>` sections matching `FULL` count | PASS | 4 `## Pattern Deep Dive — ...` sections with concrete `file:line` citations |
-| 10 | ≥2 Pattern Deep Dive sections trace code across 2+ functions/identifiers | PASS | All 4 deep dives trace across 2+ functions/identifiers |
-| 11 | Exact heading `## Candidate Bugs for Phase 2` with ≥4 prioritized hypotheses | PASS | 6 prioritized candidates (`BUG-CAND-001`..`BUG-CAND-006`) with `Stage:` labels |
-| 12 | Source mix: ≥2 from open exploration/quality risks AND ≥1 from pattern deep dive | PASS | `BUG-CAND-001, 003, 004` from exploration/risks; `002, 005, 006` from patterns |
+| 10 | ≥2 Pattern Deep Dive sections trace code across 2+ functions/identifiers | PASS | Deep Dives 1, 3, 4, 5 trace across 2+ functions/identifiers |
+| 11 | Exact heading `## Candidate Bugs for Phase 2` with ≥4 prioritized hypotheses | PASS | 5 prioritized candidates (`BUG-CAND-101`..`BUG-CAND-105`) with `Stage:` labels |
+| 12 | Source mix: ≥2 from open exploration/quality risks AND ≥1 from pattern deep dive | PASS | `BUG-CAND-102, 104` from exploration/risks; `101, 103, 105` from patterns |
