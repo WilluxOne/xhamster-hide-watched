@@ -39,7 +39,7 @@ describe('XHamster Watched/Online/Paid Hider - Rozszerzone testy filtrów', () =
     assert.equal(stats.onlineCount, 2, 'Liczba Online powinna wynosić 2');
     assert.equal(stats.paidCount, 4, 'Liczba Paid powinna wynosić 4 (3 czyste Paid + 1 Watched&Paid)');
     assert.equal(stats.hiddenCount, 6, 'Łączna liczba unikalnych ukrytych kart powinna wynosić 6');
-    assert.equal(stats.unwatchedCount, 2, 'Liczba pozostałych widocznych darmowych kart powinna wynosić 2');
+    assert.equal(stats.visibleCount, 2, 'Liczba pozostałych widocznych darmowych kart powinna wynosić 2');
 
     // Atrybuty na kartach
     assert.equal(document.querySelector('[data-model-id="m-201"]').getAttribute('data-xh-online'), 'true');
@@ -97,7 +97,7 @@ describe('XHamster Watched/Online/Paid Hider - Rozszerzone testy filtrów', () =
     hider.setHideOnline(false);
     assert.equal(document.body.classList.contains('xh-filter-online'), false);
     assert.equal(hider.getStats().hiddenCount, 4, 'Po wyłączeniu Online powinno pozostać 4 ukrytych (Paid + Watched)');
-    assert.equal(hider.getStats().unwatchedCount, 4);
+    assert.equal(hider.getStats().visibleCount, 4);
 
     // Wyłączamy ukrywanie Paid (wp-401 nadal jest Watched, więc zostaje 1 ukryty)
     hider.setHidePaid(false);
@@ -108,7 +108,7 @@ describe('XHamster Watched/Online/Paid Hider - Rozszerzone testy filtrów', () =
     hider.setHideWatched(false);
     assert.equal(document.body.classList.contains('xh-filter-watched'), false);
     assert.equal(hider.getStats().hiddenCount, 0);
-    assert.equal(hider.getStats().unwatchedCount, 8);
+    assert.equal(hider.getStats().visibleCount, 8);
 
     hider.destroy();
   });

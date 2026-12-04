@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         xHamster - Hide Watched, Online & Paid Videos
 // @namespace    https://github.com/WilluxOne/xhamster-hide-watched
-// @version      1.5.0
-// @description  Automatycznie ukrywa obejrzane filmy ('Watched'), kamerki ('Online') oraz płatne treści ('Paid') na xhamster.com, otwiera propozycje wideo i linki PPM w nowej karcie w tle bez przechodzenia do niej, zawiera pływający panel ustawień i aktualizacje z GitHuba.
+// @version      1.6.0
+// @description  Automatycznie ukrywa obejrzane filmy ('Watched'), kamerki ('Online'), płatne treści ('Paid') oraz krótkie filmy (domyślnie < 2,5 min) na xhamster.com, otwiera propozycje wideo i linki PPM w nowej karcie w tle bez przechodzenia do niej, zawiera pływający panel ustawień i aktualizacje z GitHuba.
 // @author       WilluxOne
 // @match        *://*.xhamster.com/*
 // @match        *://xhamster.com/*
@@ -86,6 +86,18 @@
   const NON_VIDEO_LINK_RE = /\/(?:channels|creators|users|pornstars|categories|tags|search)(?:\/|\?|$)/i;
   const VIDEO_OR_CAM_LINK_RE = /\/(?:videos|cams)\//i;
 
+  const DEFAULT_MIN_DURATION_MINUTES = 2.5;
+  const MAX_DURATION_MINUTES = 600;
+  const DURATION_SELECTORS = [
+    '[data-role="video-duration"]',
+    '.thumb-image-container__duration',
+    '[class*="thumb-image-container__duration"]',
+    '.video-thumb__duration',
+    '.duration',
+    '[class*="__duration"]'
+  ].join(', ');
+  const DURATION_TIME_RE = /(?:(\d{1,2}):)?(\d{1,3}):(\d{2})/;
+
   // --- Storage Helper (Tampermonkey GM storage with window-scoped localStorage fallback) ---
   const Storage = {
     _resolveLocalStorage(targetWindow) {
@@ -147,6 +159,10 @@
       this.hideWatched = Boolean(Storage.get('hide_watched', true, this.window));
       this.hideOnline = Boolean(Storage.get('hide_online', true, this.window));
       this.hidePaid = Boolean(Storage.get('hide_paid', true, this.window));
+      this.hideShortVideos = Boolean(Storage.get('hide_short', true, this.window));
+      const storedMinutes = Storage.get('min_duration_min', DEFAULT_MIN_DURATION_MINUTES, this.window);
+      const parsedMinutes = this.parseMinutesInput(storedMinutes);
+      this.minDurationMinutes = parsedMinutes !== null ? parsedMinutes : DEFAULT_MIN_DURATION_MINUTES;
       this.openCardsInBackground = Boolean(Storage.get('open_cards_bg', true, this.window));
       this.openContextInBackground = Boolean(Storage.get('open_context_bg', true, this.window));
       this.manualWatched = new Set(Storage.getArray('manual_watched', this.window));
@@ -157,7 +173,9 @@
         watchedCount: 0,
         onlineCount: 0,
         paidCount: 0,
+        shortCount: 0,
         hiddenCount: 0,
+        visibleCount: 0,
         unwatchedCount: 0
       };
 
@@ -330,7 +348,8 @@
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .video-thumb:has(.thumb-image-container__paid),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide [data-video-id]:has([data-role="video-paid"]),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide [data-video-id]:has(.thumb-image-container__paid),
-        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .thumb-list__item:has(a[href*="faphouse.com"]) {
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-hide .thumb-list__item:has(a[href*="faphouse.com"]),
+        body.xh-hide-watched-active.xh-filter-short.xh-mode-hide [data-xh-short="true"] {
           display: none !important;
         }
 
@@ -354,7 +373,8 @@
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .video-thumb:has(.thumb-image-container__paid),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-video-id]:has([data-role="video-paid"]),
         body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-video-id]:has(.thumb-image-container__paid),
-        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has(a[href*="faphouse.com"]) {
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim .thumb-list__item:has(a[href*="faphouse.com"]),
+        body.xh-hide-watched-active.xh-filter-short.xh-mode-dim [data-xh-short="true"] {
           opacity: 0.18 !important;
           filter: grayscale(100%) !important;
           transform: scale(0.97) !important;
@@ -362,7 +382,8 @@
         }
         body.xh-hide-watched-active.xh-filter-watched.xh-mode-dim [data-xh-watched="true"]:not([data-xh-unwatched="true"]):hover,
         body.xh-hide-watched-active.xh-filter-online.xh-mode-dim [data-xh-online="true"]:hover,
-        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-xh-paid="true"]:hover {
+        body.xh-hide-watched-active.xh-filter-paid.xh-mode-dim [data-xh-paid="true"]:hover,
+        body.xh-hide-watched-active.xh-filter-short.xh-mode-dim [data-xh-short="true"]:hover {
           opacity: 0.85 !important;
           filter: grayscale(0%) !important;
         }
@@ -576,7 +597,37 @@
           border-radius: 6px;
           padding: 4px 8px;
           font-size: 12px;
-          outline: none;
+        }
+        .xh-select:focus-visible {
+          outline: 2px solid #007aff;
+          outline-offset: 2px;
+        }
+        .xh-duration-input-wrap {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        .xh-number-input {
+          width: 58px;
+          background: #252525;
+          color: #fff;
+          border: 1px solid #444;
+          border-radius: 6px;
+          padding: 4px 6px;
+          font-size: 12px;
+          text-align: right;
+        }
+        .xh-number-input:focus-visible {
+          outline: 2px solid #007aff;
+          outline-offset: 2px;
+        }
+        .xh-number-input[aria-invalid="true"] {
+          border-color: #ff3b30;
+        }
+        .xh-duration-unit {
+          color: #bbb;
+          font-size: 11px;
         }
 
         .xh-stats-box {
@@ -677,6 +728,7 @@
       body.classList.toggle('xh-filter-watched', !!this.hideWatched);
       body.classList.toggle('xh-filter-online', !!this.hideOnline);
       body.classList.toggle('xh-filter-paid', !!this.hidePaid);
+      body.classList.toggle('xh-filter-short', !!this.hideShortVideos);
 
       body.classList.remove('xh-mode-hide', 'xh-mode-dim');
       body.classList.add(`xh-mode-${this.mode}`);
@@ -708,6 +760,25 @@
       Storage.set('hide_paid', this.hidePaid, this.window);
       this.applyClasses();
       this.scan();
+    }
+
+    setHideShortVideos(value) {
+      this.hideShortVideos = !!value;
+      Storage.set('hide_short', this.hideShortVideos, this.window);
+      this.applyClasses();
+      this.scan();
+    }
+
+    setMinDurationMinutes(value) {
+      const parsed = this.parseMinutesInput(value);
+      if (parsed === null) {
+        this.updateWidgetUI();
+        return false;
+      }
+      this.minDurationMinutes = parsed;
+      Storage.set('min_duration_min', this.minDurationMinutes, this.window);
+      this.scan();
+      return true;
     }
 
     setOpenCardsInBackground(value) {
@@ -756,16 +827,18 @@
       let watched = 0;
       let online = 0;
       let paid = 0;
+      let shortVideos = 0;
       let hidden = 0;
       let total = 0;
 
       uniqueCards.forEach(card => {
         total++;
-        const { isWatched, isOnline, isPaid, isExplicitlyUnwatched } = this.classifyCard(card);
+        const { isWatched, isOnline, isPaid, isShort, isExplicitlyUnwatched } = this.classifyCard(card);
 
         this._syncCardAttribute(card, 'data-xh-watched', 'xh-watched-item', isWatched);
         this._syncCardAttribute(card, 'data-xh-online', 'xh-online-item', isOnline);
         this._syncCardAttribute(card, 'data-xh-paid', 'xh-paid-item', isPaid);
+        this._syncCardAttribute(card, 'data-xh-short', 'xh-short-item', isShort);
 
         if (isExplicitlyUnwatched) {
           if (!card.hasAttribute('data-xh-unwatched')) card.setAttribute('data-xh-unwatched', 'true');
@@ -776,8 +849,14 @@
         if (isWatched) watched++;
         if (isOnline) online++;
         if (isPaid) paid++;
+        if (isShort) shortVideos++;
 
-        if ((this.hideWatched && isWatched) || (this.hideOnline && isOnline) || (this.hidePaid && isPaid)) {
+        if (
+          (this.hideWatched && isWatched) ||
+          (this.hideOnline && isOnline) ||
+          (this.hidePaid && isPaid) ||
+          (this.hideShortVideos && isShort)
+        ) {
           hidden++;
         }
       });
@@ -786,11 +865,65 @@
       this.stats.watchedCount = watched;
       this.stats.onlineCount = online;
       this.stats.paidCount = paid;
+      this.stats.shortCount = shortVideos;
       this.stats.hiddenCount = hidden;
-      this.stats.unwatchedCount = Math.max(0, total - hidden);
+      this.stats.visibleCount = Math.max(0, total - hidden);
+      this.stats.unwatchedCount = Math.max(0, total - watched);
 
       this.updateWidgetUI();
       return this.stats;
+    }
+
+    parseMinutesInput(rawValue) {
+      if (rawValue === null || rawValue === undefined || rawValue === '') return null;
+      const normalized = String(rawValue).trim().replace(',', '.');
+      if (!/^\d+(?:\.\d+)?$/.test(normalized)) return null;
+      const num = Number(normalized);
+      if (!Number.isFinite(num) || num < 0 || num > MAX_DURATION_MINUTES) return null;
+      return Math.round(num * 100) / 100;
+    }
+
+    parseDurationText(rawText) {
+      if (!rawText) return null;
+      const match = String(rawText).match(DURATION_TIME_RE);
+      if (!match) return null;
+      const hours = match[1] ? Number(match[1]) : 0;
+      const minutes = Number(match[2]);
+      const seconds = Number(match[3]);
+      if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isFinite(seconds) || seconds >= 60) {
+        return null;
+      }
+      return hours * 3600 + minutes * 60 + seconds;
+    }
+
+    getCardDurationSeconds(card) {
+      if (!card) return null;
+      const durationNodes = card.querySelectorAll(DURATION_SELECTORS);
+      for (let i = 0; i < durationNodes.length; i++) {
+        const el = durationNodes[i];
+        if (el.closest(INFO_EXCLUDE_SELECTOR)) continue;
+        const parsed = this.parseDurationText(this.getBadgeText(el));
+        if (parsed !== null) {
+          return parsed;
+        }
+      }
+
+      const rawAttr = card.getAttribute('data-duration');
+      if (rawAttr !== null && rawAttr !== '') {
+        const sec = Number(rawAttr);
+        if (Number.isFinite(sec) && sec >= 0) {
+          return Math.floor(sec);
+        }
+      }
+      return null;
+    }
+
+    isShortVideoCard(card) {
+      if (!card) return false;
+      const thresholdSeconds = this.minDurationMinutes * 60;
+      if (thresholdSeconds <= 0) return false;
+      const durationSec = this.getCardDurationSeconds(card);
+      return durationSec !== null && durationSec < thresholdSeconds;
     }
 
     getBadgeText(el) {
@@ -860,7 +993,7 @@
 
     classifyCard(card) {
       if (!card) {
-        return { isWatched: false, isOnline: false, isPaid: false, isExplicitlyUnwatched: false };
+        return { isWatched: false, isOnline: false, isPaid: false, isShort: false, isExplicitlyUnwatched: false };
       }
 
       const id = this.getVideoIdentifier(card);
@@ -888,7 +1021,8 @@
         }
       }
 
-      return { isWatched, isOnline, isPaid, isExplicitlyUnwatched };
+      const isShort = this.isShortVideoCard(card);
+      return { isWatched, isOnline, isPaid, isShort, isExplicitlyUnwatched };
     }
 
     isWatchedCard(card) {
@@ -1347,17 +1481,33 @@
           </div>
 
           <div class="xh-setting-row">
-            <span class="xh-setting-label">Ukrywaj Paid (Płatne):</span>
+            <label class="xh-setting-label" for="xh-toggle-paid">Ukrywaj Paid (Płatne):</label>
             <label class="xh-switch">
               <input type="checkbox" id="xh-toggle-paid" ${this.hidePaid ? 'checked' : ''} />
               <span class="xh-slider"></span>
             </label>
           </div>
 
+          <div class="xh-setting-row">
+            <label class="xh-setting-label" for="xh-toggle-short">Ukrywaj krótkie wideo:</label>
+            <label class="xh-switch">
+              <input type="checkbox" id="xh-toggle-short" ${this.hideShortVideos ? 'checked' : ''} />
+              <span class="xh-slider"></span>
+            </label>
+          </div>
+
+          <div class="xh-setting-row">
+            <label class="xh-setting-label" for="xh-min-duration-input">Próg długości (krótsze niż):</label>
+            <div class="xh-duration-input-wrap">
+              <input type="text" inputmode="decimal" class="xh-number-input" id="xh-min-duration-input" value="${this.minDurationMinutes}" aria-label="Maksymalna długość ukrywanego filmu w minutach" aria-invalid="false" />
+              <span class="xh-duration-unit">min</span>
+            </div>
+          </div>
+
           <div class="xh-section-divider"></div>
 
           <div class="xh-setting-row">
-            <span class="xh-setting-label">Klik w wideo otwiera w tle:</span>
+            <label class="xh-setting-label" for="xh-toggle-cards-bg">Klik w wideo otwiera w tle:</label>
             <label class="xh-switch">
               <input type="checkbox" id="xh-toggle-cards-bg" ${this.openCardsInBackground ? 'checked' : ''} />
               <span class="xh-slider"></span>
@@ -1365,7 +1515,7 @@
           </div>
 
           <div class="xh-setting-row">
-            <span class="xh-setting-label">PPM „Otwórz w nowej karcie” w tle:</span>
+            <label class="xh-setting-label" for="xh-toggle-context-bg">PPM „Otwórz w nowej karcie” w tle:</label>
             <label class="xh-switch">
               <input type="checkbox" id="xh-toggle-context-bg" ${this.openContextInBackground ? 'checked' : ''} />
               <span class="xh-slider"></span>
@@ -1375,7 +1525,7 @@
           <div class="xh-section-divider"></div>
 
           <div class="xh-setting-row">
-            <span class="xh-setting-label">Tryb wizualny:</span>
+            <label class="xh-setting-label" for="xh-mode-select">Tryb wizualny:</label>
             <select class="xh-select" id="xh-mode-select">
               <option value="hide" ${this.mode === 'hide' ? 'selected' : ''}>Ukryj całkowicie</option>
               <option value="dim" ${this.mode === 'dim' ? 'selected' : ''}>Wyszarz (Dim)</option>
@@ -1386,8 +1536,9 @@
             <div><span>Obejrzane (Watched):</span> <span class="xh-stats-val" id="xh-stat-watched">${this.stats.watchedCount}</span></div>
             <div><span>Kamerki (Online):</span> <span class="xh-stats-val" id="xh-stat-online">${this.stats.onlineCount}</span></div>
             <div><span>Płatne (Paid):</span> <span class="xh-stats-val" id="xh-stat-paid">${this.stats.paidCount}</span></div>
+            <div><span>Krótkie (&lt; <span id="xh-stat-min-dur">${this.minDurationMinutes}</span> min):</span> <span class="xh-stats-val" id="xh-stat-short">${this.stats.shortCount}</span></div>
             <div><span>Ukryte łącznie:</span> <span class="xh-stats-val" id="xh-stat-hidden">${this.stats.hiddenCount}</span></div>
-            <div><span>Pozostałe widoczne:</span> <span class="xh-stats-val" id="xh-stat-unwatched">${this.stats.unwatchedCount}</span></div>
+            <div><span>Pozostałe widoczne:</span> <span class="xh-stats-val" id="xh-stat-unwatched">${this.stats.visibleCount}</span></div>
             <div><span>Wszystkie karty:</span> <span class="xh-stats-val" id="xh-stat-total">${this.stats.totalVideos}</span></div>
             <div><span>Ręcznie oznaczone:</span> <span class="xh-stats-val" id="xh-stat-manual">${this.manualWatched.size}</span></div>
           </div>
@@ -1397,7 +1548,7 @@
             <button type="button" class="xh-btn" id="xh-clear-manual-btn" title="Czyści pamięć ręcznie oznaczonych filmów">Reset ręcznych</button>
           </div>
           <div class="xh-actions">
-            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.5.0)</a>
+            <a href="https://github.com/WilluxOne/xhamster-hide-watched" target="_blank" rel="noopener noreferrer" class="xh-btn xh-btn-primary" title="Sprawdź aktualizacje lub kod na GitHub">GitHub (v1.6.0)</a>
           </div>
         </div>
       `;
@@ -1443,8 +1594,26 @@
       bindChange('#xh-toggle-watched', (checked) => this.setHideWatched(checked));
       bindChange('#xh-toggle-online', (checked) => this.setHideOnline(checked));
       bindChange('#xh-toggle-paid', (checked) => this.setHidePaid(checked));
+      bindChange('#xh-toggle-short', (checked) => this.setHideShortVideos(checked));
       bindChange('#xh-toggle-cards-bg', (checked) => this.setOpenCardsInBackground(checked));
       bindChange('#xh-toggle-context-bg', (checked) => this.setOpenContextInBackground(checked));
+
+      const minDurInput = widget.querySelector('#xh-min-duration-input');
+      if (minDurInput) {
+        minDurInput.addEventListener('change', (e) => {
+          const ok = this.setMinDurationMinutes(e.target.value);
+          e.target.setAttribute('aria-invalid', ok ? 'false' : 'true');
+          if (!ok) {
+            e.target.value = String(this.minDurationMinutes);
+          }
+        });
+        minDurInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            minDurInput.dispatchEvent(new this.window.Event('change'));
+          }
+        });
+      }
 
       const modeSelect = widget.querySelector('#xh-mode-select');
       if (modeSelect) {
@@ -1485,12 +1654,19 @@
         ['xh-toggle-watched', this.hideWatched],
         ['xh-toggle-online', this.hideOnline],
         ['xh-toggle-paid', this.hidePaid],
+        ['xh-toggle-short', this.hideShortVideos],
         ['xh-toggle-cards-bg', this.openCardsInBackground],
         ['xh-toggle-context-bg', this.openContextInBackground]
       ];
       for (let i = 0; i < checkboxes.length; i++) {
         const el = this.document.getElementById(checkboxes[i][0]);
         if (el) el.checked = checkboxes[i][1];
+      }
+
+      const minDurInput = this.document.getElementById('xh-min-duration-input');
+      if (minDurInput && this.document.activeElement !== minDurInput) {
+        minDurInput.value = String(this.minDurationMinutes);
+        minDurInput.setAttribute('aria-invalid', 'false');
       }
 
       const modeSelect = this.document.getElementById('xh-mode-select');
@@ -1500,8 +1676,10 @@
         ['xh-stat-watched', this.stats.watchedCount],
         ['xh-stat-online', this.stats.onlineCount],
         ['xh-stat-paid', this.stats.paidCount],
+        ['xh-stat-short', this.stats.shortCount],
+        ['xh-stat-min-dur', this.minDurationMinutes],
         ['xh-stat-hidden', this.stats.hiddenCount],
-        ['xh-stat-unwatched', this.stats.unwatchedCount],
+        ['xh-stat-unwatched', this.stats.visibleCount],
         ['xh-stat-total', this.stats.totalVideos],
         ['xh-stat-manual', this.manualWatched.size]
       ];
@@ -1525,6 +1703,17 @@
           });
           GM_registerMenuCommand('🟡 Przełącz filtr: Paid (Płatne)', () => {
             this.setHidePaid(!this.hidePaid);
+          });
+          GM_registerMenuCommand('⏱️ Przełącz filtr: Krótkie wideo', () => {
+            this.setHideShortVideos(!this.hideShortVideos);
+          });
+          GM_registerMenuCommand(`⏱️ Ustaw próg długości (obecnie: ${this.minDurationMinutes} min)`, () => {
+            if (this.window && typeof this.window.prompt === 'function') {
+              const val = this.window.prompt('Ukrywaj filmy krótsze niż (w minutach, np. 2.5):', String(this.minDurationMinutes));
+              if (val !== null) {
+                this.setMinDurationMinutes(val);
+              }
+            }
           });
           GM_registerMenuCommand('🖱️ Przełącz: Klik w wideo otwiera w tle', () => {
             this.setOpenCardsInBackground(!this.openCardsInBackground);

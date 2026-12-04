@@ -1,7 +1,7 @@
 {
   "name": "xhamster-hide-watched",
-  "version": "1.5.0",
-  "description": "Tampermonkey userscript to hide watched, online cam, and paid videos on xhamster.com and open videos in background tabs",
+  "version": "1.6.0",
+  "description": "Tampermonkey userscript to hide watched, online cam, paid, and short videos on xhamster.com and open videos in background tabs",
   "main": "xhamster-hide-watched.user.js",
   "scripts": {
     "test": "node --test tests/*.test.js"

@@ -3,7 +3,7 @@
 **Data utworzenia:** 2026-11-17  
 **Autor:** WilluxOne  
 **Środowisko:** Windows 11 x64, Node.js v24.20.0, Tampermonkey (Brave/Chromium/Firefox)  
-**Stan projektu:** Zakończony pomyślnie (Etap v1.5.0 – otwieranie klikniętych propozycji wideo i linków PPM w nowej karcie w tle + pełna optymalizacja silnika, cyklu życia i testów)
+**Stan projektu:** Zakończony pomyślnie (Etap v1.6.0 – filtr ukrywania filmów poniżej zadanej długości, domyślnie 2,5 min)
 
 ---
 
@@ -17,7 +17,7 @@ Skrypt identyfikuje pozycje oznaczone jako już obejrzane (**Watched**) oraz ofe
 
 1. **Storage Manager:**
    - Dwuwarstwowy mechanizm trwałości konfiguracji: `GM_getValue` / `GM_setValue` z automatycznym fallbackiem na `this.window.localStorage` (oraz walidacją tablicy przez `Storage.getArray`).
-   - Zapamiętywane stany: `enabled` (boolean), `mode` ('hide' | 'dim'), `hide_watched` (boolean), `hide_online` (boolean), `hide_paid` (boolean), `open_cards_bg` (boolean), `open_context_bg` (boolean), `manual_watched` (string[]), `manual_unwatched` (string[]).
+   - Zapamiętywane stany: `enabled` (boolean), `mode` ('hide' | 'dim'), `hide_watched` (boolean), `hide_online` (boolean), `hide_paid` (boolean), `hide_short` (boolean), `min_duration_min` (number, domyślnie `2.5`), `open_cards_bg` (boolean), `open_context_bg` (boolean), `manual_watched` (string[]), `manual_unwatched` (string[]).
 
 2. **Detekcja i Selektory DOM (Zoptymalizowany Skaner):**
    - Współdzielone stałe selektorów (`CARD_SELECTORS`, `TOP_CARD_SELECTOR`, `BADGE_TEXT_SELECTOR`, `INFO_EXCLUDE_SELECTOR`, `INTERACTIVE_EXCLUDE_SELECTOR`).
@@ -78,6 +78,9 @@ Na Pulpicie utworzono skrót:
 
 ## 5. Historia Wersji i Zrealizowane Zadania
 
+- **v1.6.0 (2026-12-04):**
+  - Dodano filtr ukrywania krótkich filmów poniżej zadanej długości (`hideShortVideos` + `minDurationMinutes`, domyślnie `2.5` min / `150` s) z klasyfikacją `data-xh-short="true"`, obsługą trybów `hide` i `dim`, parserami `parseDurationText()` (`MM:SS`, `HH:MM:SS`, prefiksy jakości np. `HD 26:35`) i `parseMinutesInput()` (polski przecinek `2,5` oraz kropka `2.5`, zakres `0..600` min), kontrolkami dostępności (`<label for>`, `aria-invalid`, `:focus-visible`) w panelu ustawień i poleceniami w menu Tampermonkey.
+  - Rozszerzono pakiet testów o `tests/duration_filter.test.js` (4 testy kontraktu Etapu 1 i UI Etapu 2; łącznie 35 testów).
 - **v1.5.0 (2026-11-28):**
   - Dodano opcję otwierania klikniętych propozycji wideo w nowej karcie w tle bez przechodzenia do niej (`initCardClickHandler` + `openCardsInBackground`, domyślnie włączona, przełącznik `#xh-toggle-cards-bg` oraz menu Tampermonkey).
   - Dodano opcję otwierania w nowej karcie w tle dla akcji PPM „Otwórz w nowej karcie” (`openContextInBackground`, domyślnie włączona, przełącznik `#xh-toggle-context-bg` oraz menu Tampermonkey).

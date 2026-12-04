@@ -1,13 +1,14 @@
-# xHamster Watched, Online & Paid Video Hider (Tampermonkey Userscript)
+# xHamster Watched, Online, Paid & Short Video Hider (Tampermonkey Userscript)
 
-Skrypt Tampermonkey do automatycznego wykrywania i ukrywania filmów oznaczonych etykietą **Watched** (Obejrzane), kart kamerek na żywo ze znacznikiem **Online** oraz płatnych treści **Paid** (Faphouse / Płatne) na stronie `https://xhamster.com` oraz wszystkich jej podstronach (strona główna, wyszukiwarka, kategorie, tagi, kanały twórców, podgląd wideo i subdomeny regionalne).
+Skrypt Tampermonkey do automatycznego wykrywania i ukrywania filmów oznaczonych etykietą **Watched** (Obejrzane), kart kamerek na żywo ze znacznikiem **Online**, płatnych treści **Paid** (Faphouse / Płatne) oraz **krótkich filmów** o długości poniżej zadanego progu (domyślnie **2,5 min**) na stronie `https://xhamster.com` oraz wszystkich jej podstronach.
 
 ## Główne Funkcje
 
-- **Trzy niezależne filtry treści (z osobnymi przełącznikami w ustawieniach i menu Tampermonkey):**
+- **Cztery niezależne filtry treści (z osobnymi przełącznikami w ustawieniach i menu Tampermonkey):**
   - **Watched (Obejrzane):** atrybuty `[data-role="video-watched"]`, klasy `.thumb-image-container__watched` / `[class*="video-watched"]`, tekst `"Watched"` / `"Obejrzane"` oraz ręcznie oznaczone pozycje.
   - **Online (Kamerki na żywo):** atrybuty `[data-role="cam-online"]` / `[data-role="online-badge"]` / `[data-is-online="true"]`, klasy `.thumb-image-container__online` / `.online-badge` oraz tekst `"Online"` w kontenerze miniatury (z pominięciem `<svg>` i tytułu karty).
   - **Paid (Płatne / Faphouse):** atrybuty `[data-role="video-paid"]` / `[data-is-paid="true"]`, klasy `.thumb-image-container__paid` / `[class*="faphouse"]`, linki do `faphouse.com` oraz tekst `"Paid"` / `"Płatne"` / `"Płatny"` w badge'u miniatury.
+  - **Krótkie wideo (Długość < próg, domyślnie 2,5 min):** odczyt czasu trwania z kontenera miniatury (`MM:SS`, `HH:MM:SS`, z prefiksami jakości np. `HD 26:35`, `4K 01:05:20`) lub atrybutu `data-duration`, z pełną obsługą polskiego przecinka (`2,5`) i kropki (`2.5`) w panelu ustawień (karty bez czasu trwania oraz liczby w tytułach są bezpiecznie pomijane).
 - **Otwieranie w nowej karcie w tle (bez przechodzenia do niej):**
   - **Klik w propozycję wideo (`openCardsInBackground`):** lewy klik na miniaturę, tytuł lub kartę wideo otwiera film w nowej karcie w tle (`GM_openInTab(..., { active: false })`), z zachowaniem natywnego działania `Ctrl/Shift/Alt+Klik`, przycisków akcji oraz linków do twórców/kanałów/tagów.
   - **Menu kontekstowe PPM (`openContextInBackground`):** kliknięcie **🔗 Otwórz w nowej karcie (w tle)** otwiera link w nowej karcie bez przełączania fokusu (oba zachowania mają niezależne przełączniki w ustawieniach ⚙️ oraz w menu Tampermonkey).
@@ -60,13 +61,15 @@ W przypadku repozytorium prywatnego na GitHubie, aby Tampermonkey mógł pobiera
 
 - `xhamster-hide-watched.user.js` – Główny kod produkcyjny skryptu userscript.
 - `1. Kompilacja/` – Gotowy do bezpośredniego użycia plik instalacyjny.
-- `tests/` – Zestaw testów jednostkowych i symulacji DOM w Node.js (`npm test`, w tym `tests/hider_core.test.js`, `tests/online_paid.test.js`, `tests/scroll_top.test.js`, `tests/background_open.test.js`).
+- `tests/` – Zestaw testów jednostkowych i symulacji DOM w Node.js (`npm test`, w tym `tests/hider_core.test.js`, `tests/online_paid.test.js`, `tests/scroll_top.test.js`, `tests/background_open.test.js`, `tests/duration_filter.test.js`).
 - `PROJECT_CONTEXT.md` – Pełny stan techniczny i dokumentacja cyklu życia projektu.
 
 ---
 
 ## Wersje i Historia Zmian
 
+- **v1.6.0 (2026-12-04):**
+  - Dodano opcję ukrywania filmów krótszych niż zadana długość (domyślnie `2,5 min` = `150 s`) z parserem formatów `MM:SS` / `HH:MM:SS` (`HD 26:35`), obsługą polskiego przecinka (`2,5`) oraz kropki (`2.5`), polem konfiguracji w panelu ustawień i menu Tampermonkey (`tests/duration_filter.test.js`).
 - **v1.5.0 (2026-11-28):**
   - Dodano dwie niezależne opcje otwierania w nowej karcie w tle (bez przechodzenia do niej): kliknięcie na propozycję wideo (`openCardsInBackground`) oraz akcja **Otwórz w nowej karcie** w menu PPM (`openContextInBackground`).
   - Przeprowadzono kompleksową optymalizację projektu: jednoprzebiegową klasyfikację kart (`classifyCard`), różnicowe aktualizacje atrybutów/klas DOM, bezpieczny `Storage` per-`window`, wsparcie odznaczania natywnych kart `Watched` (`manualUnwatched`), pełne sprzątanie listenerów/wrapperów `history` (`pushState` i `replaceState`) w `destroy()`, parytet CSS trybu `dim` oraz rozszerzenie testów do `31` przypadków (`tests/background_open.test.js`).
